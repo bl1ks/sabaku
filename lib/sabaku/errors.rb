@@ -13,6 +13,8 @@ module Sabaku
   # cannot produce an honest score and stops here instead.
   class BaselineError < Error; end
 
+  class TestDiscoveryError < Error; end
+
   # Raised when a setup hook or a required boot file fails. The project asked
   # for that code to run, so the campaign stops instead of scoring without it.
   class BootError < Error; end

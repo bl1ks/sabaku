@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "tempfile"
+
 require_relative "../test_helper"
 require_relative "support/adapter_test_helpers"
 
@@ -7,6 +9,16 @@ class CoverageSamplerTest < Minitest::Test
   include AdapterTestHelpers
 
   SHIPPING_TEST = "PricingTest#test_shipping_under_threshold"
+
+  def setup
+    # Our test harness starts workers even for serial tests. A standalone
+    # campaign runs the adapter without that autorun thread pool.
+    Minitest.parallel_executor.shutdown
+  end
+
+  def teardown
+    Minitest.parallel_executor.start
+  end
 
   def test_shipping_test_covers_shipping_lines_and_not_unrelated_ones
     in_project("minitest_calc") do
@@ -88,6 +100,156 @@ class CoverageSamplerTest < Minitest::Test
     end
   end
 
+  def test_weak_probe_reload_leaves_the_parent_project_intact
+    in_weak_reload_project do
+      source = Sabaku::Source.new("lib/reload_rate.rb", File.read("lib/reload_rate.rb"))
+      config = config_for
+      mutant = Sabaku::Analyzer.new([source], config).mutants.find do |candidate|
+        candidate.original == "quantity * unit" && candidate.replacement == "quantity % unit"
+      end
+      refute_nil mutant
+      adapter = Sabaku::Adapters::MinitestAdapter.new
+      sampler = Sabaku::Adapters::CoverageSampler.new(config, adapter, [source], mutants: [mutant])
+
+      sampler.call
+
+      assert adapter.run(["ReloadRateTest#test_shipping_subscription"]).ok?,
+             "reloading the probed library must not register a second shipping subscription in the parent"
+      assert_equal :infected, sampler.weak_report&.decision(mutant, ["ReloadRateTest#test_scaled"])
+    end
+  end
+
+  def test_weak_probes_do_not_reload_another_mutants_file
+    in_weak_reload_project do
+      sources = %w[lib/reload_rate.rb lib/reload_depot.rb].map { |path| Sabaku::Source.new(path, File.read(path)) }
+      config = config_for(per_line: :all)
+      mutants = Sabaku::Analyzer.new(sources, config).mutants.select do |candidate|
+        candidate.original == "quantity + 2" && candidate.replacement == "quantity * 2"
+      end
+      rate, depot = sources.map { |source| mutants.find { |mutant| mutant.path == source.rel_path } }
+      refute_nil rate
+      refute_nil depot
+      adapter = Sabaku::Adapters::MinitestAdapter.new
+      sampler = Sabaku::Adapters::CoverageSampler.new(config, adapter, sources, mutants: [rate, depot])
+      map = sampler.call
+
+      results = run_sampled_mutants(config, adapter, sampler, map, [rate, depot])
+
+      assert_equal [:killed, :survived], results.map(&:status)
+      assert_equal :not_infected, results.last.reason, "the other file should still supply weak evidence"
+      assert_empty sampler.probe_failures
+    end
+  end
+
+  def test_a_weak_probe_does_not_run_tests_selected_only_for_another_mutant
+    in_weak_reload_project do
+      source = Sabaku::Source.new("lib/reload_rate.rb", File.read("lib/reload_rate.rb"))
+      config = config_for(per_line: :all)
+      mutants = Sabaku::Analyzer.new([source], config).mutants
+      total = mutants.find { |mutant| mutant.replacement == "seeded_quantity * 2" }
+      scaled = mutants.find { |mutant| mutant.replacement == "quantity % unit" }
+      refute_nil total
+      refute_nil scaled
+      adapter = Sabaku::Adapters::MinitestAdapter.new
+      sampler = Sabaku::Adapters::CoverageSampler.new(config, adapter, [source], mutants: [total, scaled])
+      map = sampler.call
+
+      assert_equal [:killed, :killed], run_sampled_mutants(config, adapter, sampler, map, [total, scaled]).map(&:status)
+      assert_empty sampler.probe_failures
+    end
+  end
+
+  def test_process_isolation_ignores_weak_evidence_from_reloading
+    in_weak_reload_project do
+      source = Sabaku::Source.new("lib/reload_depot.rb", File.read("lib/reload_depot.rb"))
+      config = config_for(isolation: :process, per_line: :all)
+      mutant = Sabaku::Analyzer.new([source], config).mutants.find do |candidate|
+        candidate.original == "quantity + 2" && candidate.replacement == "quantity * 2"
+      end
+      refute_nil mutant
+      adapter = Sabaku::Adapters::MinitestAdapter.new
+      sampler = Sabaku::Adapters::CoverageSampler.new(config, adapter, [source], mutants: [mutant])
+      map = sampler.call
+
+      result = run_sampled_mutants(config, adapter, sampler, map, [mutant]).first
+
+      assert_equal :killed, result.status
+      assert_nil sampler.weak_report
+    end
+  end
+
+  def test_the_weak_pass_defers_when_boot_leaves_a_live_thread
+    in_project("minitest_calc") do
+      stop = Queue.new
+      worker = nil
+      setup = Sabaku.setup
+      setup.after_boot { worker = Thread.new { stop.pop } }
+      source = Sabaku::Source.new("lib/pricing.rb", File.read("lib/pricing.rb"))
+      config = config_for(setup: setup)
+      mutants = Sabaku::Analyzer.new([source], config).mutants
+      sampler = Sabaku::Adapters::CoverageSampler.new(
+        config, Sabaku::Adapters::MinitestAdapter.new, [source], mutants: mutants
+      )
+
+      map = sampler.call
+
+      assert_includes map.tests_for("lib/pricing.rb", 39), SHIPPING_TEST
+      assert_nil sampler.weak_report, "a probe child cannot use the boot thread"
+      assert_empty sampler.probe_failures
+    ensure
+      stop << true
+      worker&.join
+    end
+  end
+
+  def test_a_failed_probe_test_cannot_count_as_evidence_of_survival
+    in_weak_reload_project do
+      sources = %w[lib/reload_rate.rb lib/reload_depot.rb].map { |path| Sabaku::Source.new(path, File.read(path)) }
+      config = config_for(per_line: :all)
+      mutants = Sabaku::Analyzer.new(sources, config).mutants
+      failed = mutants.find { |mutant| mutant.replacement == "quantity % reserve" }
+      depot = mutants.find do |mutant|
+        mutant.path == "lib/reload_depot.rb" && mutant.replacement == "quantity * 2"
+      end
+      refute_nil failed
+      refute_nil depot
+      adapter = Sabaku::Adapters::MinitestAdapter.new
+      sampler = Sabaku::Adapters::CoverageSampler.new(config, adapter, sources, mutants: [failed, depot])
+      test_id = "ReloadRateTest#test_shipping_subscription"
+
+      map = sampler.call
+
+      assert_includes map.tests_for(failed.path, failed.line), test_id
+      assert_equal :unknown, sampler.weak_report.decision(failed, [test_id]),
+                   "a test failing only in the probe child cannot rule out a strong kill"
+      assert_equal :not_infected, sampler.weak_report.decision(depot, ["ReloadRateTest#test_depot_total"])
+      assert_equal ["#{failed.path}: #{test_id} (assertion failed)"], sampler.probe_failures
+      assert adapter.run([test_id]).ok?
+    end
+  end
+
+  def test_the_weak_pass_defers_to_strong_runs_when_runner_hooks_are_required
+    in_project("minitest_calc") do
+      source = Sabaku::Source.new("lib/pricing.rb", File.read("lib/pricing.rb"))
+
+      %i[before_fork child_start before_test_run].each do |event|
+        setup = Sabaku.setup
+        setup.public_send(event) { raise "#{event} belongs to the runner" }
+        config = config_for(setup: setup)
+        mutants = Sabaku::Analyzer.new([source], config).mutants
+        sampler = Sabaku::Adapters::CoverageSampler.new(
+          config, Sabaku::Adapters::MinitestAdapter.new, [source], mutants: mutants
+        )
+
+        map = sampler.call
+
+        assert_includes map.tests_for("lib/pricing.rb", 39), SHIPPING_TEST
+        assert_nil sampler.weak_report, "the weak pass cannot run without #{event}"
+        assert_empty sampler.probe_failures
+      end
+    end
+  end
+
   # The weak pass is only worth its cost for tests that can see a probe. A test
   # that never reaches a weak-eligible expression must not be run again: the
   # campaign already paid for the whole suite once. The expectation comes from
@@ -100,26 +262,21 @@ class CoverageSamplerTest < Minitest::Test
       mutants = Sabaku::Analyzer.new([source], config).mutants
       eligible = Sabaku::Weak.eligible(mutants)
 
-      adapter_class = Class.new(Sabaku::Adapters::MinitestAdapter) do
-        attr_reader :runs
-
-        def run(ids)
-          (@runs ||= []) << Array(ids).map(&:to_s)
-          super
+      map, weak, suite, runs = Tempfile.create("sabaku-test-trace") do |trace|
+        adapter_class = Class.new(Sabaku::Adapters::MinitestAdapter) do
+          define_method(:run) do |ids|
+            File.open(trace.path, "a") { |file| file.puts(ids) }
+            super(ids)
+          end
         end
+        adapter = adapter_class.new
+        sampler = Sabaku::Adapters::CoverageSampler.new(config, adapter, [source], mutants: mutants)
+        [sampler.call, sampler.weak_report, adapter.test_ids, trace.readlines(chomp: true)]
       end
-      adapter = adapter_class.new
-      sampler = Sabaku::Adapters::CoverageSampler.new(
-        config, adapter, [source], mutants: mutants
-      )
-      map = sampler.call
-      weak = sampler.weak_report
 
       refute_nil weak
-      suite = adapter.test_ids
-      assert_equal suite, adapter.runs.first(suite.size).map(&:first),
-                   "the coverage pass measures every test once"
-      weak_runs = adapter.runs.drop(suite.size).map(&:first)
+      assert_equal suite, runs.first(suite.size), "the coverage pass measures every test once"
+      weak_runs = runs.drop(suite.size)
 
       hits = map.to_h.fetch("tests")
       expected = suite.select do |test_id|
@@ -193,6 +350,28 @@ class CoverageSamplerTest < Minitest::Test
 
       assert_includes map.test_ids, "ThingTest#test_broken"
       assert_includes map.test_ids, "ThingTest#test_value"
+    end
+  end
+
+  private
+
+  def run_sampled_mutants(config, adapter, sampler, map, mutants)
+    previous = ENV["SABAKU_NO_CACHE"]
+    ENV["SABAKU_NO_CACHE"] = "1"
+    Sabaku::Runner.new(config, adapter: adapter, coverage_map: map, weak: sampler.weak_report).call(mutants)
+  ensure
+    ENV["SABAKU_NO_CACHE"] = previous
+  end
+
+  def in_weak_reload_project
+    in_project("weak_reload_minitest", glob: "test/*_case.rb") do
+      yield
+    ensure
+      %w[lib/reload_depot.rb lib/reload_rate.rb].each do |path|
+        $LOADED_FEATURES.delete(File.expand_path(path))
+      end
+      Object.send(:remove_const, :ReloadDepot) if defined?(ReloadDepot)
+      Object.send(:remove_const, :ReloadRate) if defined?(ReloadRate)
     end
   end
 end

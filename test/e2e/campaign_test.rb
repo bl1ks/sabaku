@@ -118,6 +118,61 @@ class CampaignTest < Minitest::Test
                  b["survivors"].map { |s| [s["line"], s["replacement"]] }
   end
 
+  def test_cache_invalidates_when_a_local_ruby_dependency_changes
+    Dir.mktmpdir("sabaku-e2e") do |dir|
+      FileUtils.mkdir_p([File.join(dir, "lib"), File.join(dir, "test")])
+      settings = File.join(dir, "lib", "settings.rb")
+      File.write(settings, "STRICT_TOTAL = false\n")
+      File.write(File.join(dir, "lib", "subject.rb"), <<~RUBY)
+        def total(a, b)
+          a + b
+        end
+      RUBY
+      File.write(File.join(dir, "test", "total_test.rb"), <<~RUBY)
+        require "minitest/autorun"
+        require "settings"
+        require "subject"
+
+        class TotalTest < Minitest::Test
+          def test_total
+            actual = total(2, 3)
+            if STRICT_TOTAL
+              assert_equal 5, actual
+            else
+              assert_kind_of Integer, actual
+            end
+          end
+        end
+      RUBY
+      args = ["run", "lib/subject.rb", "--operators=aor", "--limit=1", "--no-weak",
+              "--no-coverage", "--isolation=process", "--report=json"]
+      run = lambda do
+        out, err, code = run_cli_at(dir, *args, env: { "SABAKU_NO_CACHE" => nil, "SABAKU_TEST_GLOB" => nil })
+        assert_equal 0, code, "#{err}\n#{out}"
+        results = JSON.parse(out.lines.last).fetch("results")
+        assert_equal 1, results.size
+        results.first
+      end
+
+      cold = run.call
+      mutant = cold.fetch("mutant")
+      assert_equal "a % b", mutant.fetch("replacement")
+      assert_equal "survived", cold.fetch("status")
+      assert_operator cold.fetch("duration"), :>, 0
+
+      warm = run.call
+      assert_equal mutant, warm.fetch("mutant")
+      assert_equal "survived", warm.fetch("status")
+      assert_equal 0, warm.fetch("duration")
+
+      File.write(settings, "STRICT_TOTAL = true\n")
+      changed = run.call
+      assert_equal mutant, changed.fetch("mutant")
+      assert_equal "killed", changed.fetch("status")
+      assert_operator changed.fetch("duration"), :>, 0
+    end
+  end
+
   def test_no_coverage_runs_the_whole_suite_per_mutant_and_still_scores
     payload = campaign("minitest_calc", "lib", "--no-coverage", "--jobs=2")
     assert_operator payload["killed"], :>, 0

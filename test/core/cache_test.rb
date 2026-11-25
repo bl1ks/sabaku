@@ -83,11 +83,13 @@ class CacheTest < Minitest::Test
   end
 
   def test_a_file_with_another_format_version_is_ignored
-    write(Sabaku::Cache::FORMAT_VERSION + 1, "key" => entry(:killed))
+    [3, Sabaku::Cache::FORMAT_VERSION + 1].each do |version|
+      write(version, "key" => entry(:survived))
 
-    cache = Sabaku::Cache.new(@path)
+      cache = Sabaku::Cache.new(@path)
 
-    assert_equal 0, cache.size
-    assert_nil cache.fetch("key")
+      assert_equal 0, cache.size
+      assert_nil cache.fetch("key")
+    end
   end
 end

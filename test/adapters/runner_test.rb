@@ -122,6 +122,60 @@ class RunnerTest < Minitest::Test
     end
   end
 
+  # A test can start its own process. Killing only the direct child left that
+  # process running after the campaign, holding ports and database locks.
+  def test_timeout_kills_a_process_the_test_started
+    heartbeat = File.join(@tmpdir, "heartbeat")
+    pid_file = File.join(@tmpdir, "grandchild.pid")
+    in_project("fork_leftover_minitest", glob: "test/*_case.rb") do |root|
+      mutant = build_mutant(root: root, path: "lib/leftover.rb", line: 5,
+                            original: "true", replacement: "false",
+                            operator: :bool, node_kind: "TrueNode")
+      map = Sabaku::CoverageMap.empty
+      map.record("LeftoverTest#test_leaves_a_background_process",
+                 { "lib/leftover.rb" => [4, 5, 6] })
+      config = tiny_config(isolation: :fork, timeout: 0.5,
+                           env: { "SABAKU_HEARTBEAT" => heartbeat,
+                                  "SABAKU_LEFTOVER_PID" => pid_file })
+      adapter = Sabaku::Adapters::MinitestAdapter.new
+
+      results = Sabaku::Runner.new(config, analyzer: nil, adapter: adapter,
+                                   coverage_map: map).call([mutant])
+
+      assert_equal [:timeout], results.map(&:status)
+      wait_until(2.0) { File.exist?(pid_file) }
+      grandchild = Integer(File.read(pid_file).strip)
+      begin
+        before = File.read(heartbeat)
+        sleep 0.4
+        assert_equal before, File.read(heartbeat),
+                     "a process the test started is still running after the campaign"
+      ensure
+        begin
+          Process.kill("KILL", grandchild)
+        rescue Errno::ESRCH
+          nil
+        end
+        # In the container this test process is PID 1, so a killed grandchild is
+        # reparented here. Reap it before another test checks for stray children.
+        begin
+          Process.waitpid(grandchild)
+        rescue Errno::ECHILD
+          nil
+        end
+      end
+    end
+  end
+
+  def wait_until(seconds)
+    deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + seconds
+    until yield
+      break if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
+
+      sleep 0.02
+    end
+  end
+
   def test_cache_hit_skips_execution
     in_project("tiny_minitest", glob: "test/*_case.rb") do |root|
       mutants = build_tiny_mutants(root).first(2)

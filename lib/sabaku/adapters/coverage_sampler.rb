@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "tempfile"
+
 require_relative "../boot"
 require_relative "../coverage_map"
 require_relative "../test_selection"
@@ -84,80 +86,111 @@ module Sabaku
         end
 
         verify_baseline!(failures)
-        @weak_report = collect_weak(targets, map)
+        @weak_report = collect_weak(map)
         map
       ensure
-        Weak.test_id = nil
         ::Coverage.result if started_here && ::Coverage.running?
       end
 
       private
 
-      # The weak pass runs after the coverage pass, because code compiled by `eval` is
-      # not instrumented: doing both in one pass would erase the probed files' line
-      # counts. The price is one extra run of the selected suites, paid only when there
-      # are mutants a probe can decide.
-      def collect_weak(targets, map)
-        return nil unless @weak_enabled && @mutants
+      def collect_weak(map)
+        @probe_failures = []
+        return nil unless @weak_enabled && @mutants && Process.respond_to?(:fork)
+        # A fresh process applies the mutant on first load, not a reload.
+        return nil if @config.respond_to?(:isolation) && @config.isolation.to_sym != :fork
+        return nil if other_live_threads?
 
-        eligible = Weak.eligible(@mutants)
-        return nil if eligible.empty?
+        # Runner owns these hooks and their order. A separate probe child cannot
+        # safely use resources that require that setup, such as DB connections.
+        hooks = Boot.setup_for(@config)&.hooks
+        return nil if hooks && %i[before_fork child_start before_test_run].any? { |event| !hooks.fetch(event).empty? }
 
-        ids = weak_test_ids(eligible, map)
-        return nil if ids.empty?
+        seen = {}
+        infected = {}
+        weak_cohorts(map).each do |(source, ids), mutants|
+          evaluations, infections, failure = collect_weak_in_child(source, mutants, ids)
+          @probe_failures << "#{source.rel_path}: #{failure}" if failure
+          next unless evaluations
 
-        Weak.reset!
-        install_probes!(targets, eligible)
-        ids.each do |test_id|
-          Weak.test_id = test_id
-          begin
-            @adapter.run([test_id])
-          rescue StandardError
-            nil
-          end
+          seen.merge!(evaluations)
+          infected.merge!(infections)
         end
-        Weak.report
-      ensure
-        Weak.test_id = nil
+        Weak::Report.new(seen: seen, infected: infected) unless seen.empty?
       end
 
-      # A probe can only decide a mutant when every test the runner would select for
-      # it runs under the probe. The union of those selections is the whole job.
-      def weak_test_ids(eligible, map)
+      # Match a strong run: reload only its target file and run the same ordered
+      # tests. Unrelated reloads or tests can change the values a probe sees.
+      def weak_cohorts(map)
         selection = TestSelection.new(map)
         by_path = @sources.to_h { |source| [source.rel_path, source] }
-        wanted = {}
-        eligible.each do |mutant|
+        cohorts = {}
+        Weak.eligible(@mutants).each do |mutant|
           source = by_path[mutant.path]
-          next if source.nil?
+          next unless source
 
-          selection.tests_for(mutant, source).each { |id| wanted[id] = true }
+          ids = selection.tests_for(mutant, source)
+          next if ids.empty?
+
+          (cohorts[[source, ids]] ||= []) << mutant
         end
-        @adapter.test_ids.select { |id| wanted[id] }
+        cohorts
       end
 
-      # Methods are redefined in place, so a test that calls them afterwards runs the
-      # probe; the probe returns the original value, so this pass only measures.
-      def install_probes!(targets, eligible)
-        by_path = eligible.group_by(&:path)
-        root = (@adapter.respond_to?(:root) && @adapter.root) || Dir.pwd
-        sources = @sources.to_h { |source| [source.rel_path, source] }
-        by_path.each do |path, mutants|
-          source = sources[path]
-          next if source.nil?
+      def other_live_threads?
+        Thread.list.any? { |thread| thread != Thread.current && thread.alive? }
+      end
 
-          absolute = File.expand_path(path, root)
-          next unless File.file?(absolute) && loaded_feature?(absolute)
+      def collect_weak_in_child(source, mutants, ids)
+        Tempfile.create("sabaku-weak") do |result|
+          # Other Ruby threads do not survive fork. A test that waits for one
+          # can block in the child even if it passed baseline in the parent.
+          return [] if other_live_threads?
 
-          instrumented = Weak.instrument(source, mutants)
-          next if instrumented.nil?
-
-          begin
-            quietly { TOPLEVEL_BINDING.eval(instrumented.first, absolute, 1) }
-          rescue StandardError, ScriptError => e
-            @probe_failures << "#{path} (#{e.class}: #{e.message})"
+          pid = Process.fork do
+            written = false
+            begin
+              Marshal.dump(run_probes(source, mutants, ids), result)
+              result.flush
+              written = true
+            ensure
+              exit!(written ? 0 : 1)
+            end
           end
+          _, status = Process.wait2(pid)
+          return [nil, nil, "weak probe child failed (#{status})"] unless status.success?
+
+          result.rewind
+          Marshal.load(result, freeze: true)
         end
+      rescue StandardError, NotImplementedError => e
+        [nil, nil, "weak probe child (#{e.class}: #{e.message})"]
+      end
+
+      def run_probes(source, mutants, ids)
+        root = (@adapter.respond_to?(:root) && @adapter.root) || Dir.pwd
+        absolute = File.expand_path(source.rel_path, root)
+        return [] unless File.file?(absolute) && loaded_feature?(absolute)
+
+        instrumented = Weak.instrument(source, mutants)
+        return [] unless instrumented
+
+        Weak.reset!
+        begin
+          quietly { TOPLEVEL_BINDING.eval(instrumented.first, absolute, 1) }
+        rescue StandardError, ScriptError => e
+          return [nil, nil, "#{e.class}: #{e.message}"]
+        end
+
+        ids.each do |test_id|
+          Weak.test_id = test_id
+          outcome = @adapter.run([test_id])
+          next if outcome.ok?
+
+          detail = outcome.error ? "#{outcome.error.class}: #{outcome.error.message}" : "assertion failed"
+          return [nil, nil, "#{test_id} (#{detail})"]
+        end
+        [Weak.evaluations, Weak.infections]
       end
 
       # The neutral mutation, without a second suite run: the coverage pass has

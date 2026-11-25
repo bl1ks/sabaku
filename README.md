@@ -62,7 +62,9 @@ so CI can gate on the score. A campaign that loses a mutant for a reason it cann
 exits `2`: the score is computed over the mutants that ran, so a run with errors is not a
 measurement of the suite. A mutant no child could measure (a mutation that does not load on
 either surface) is reported as `skipped` with the reason, stays out of the score, and does not
-fail the run:
+fail the run. A first-load child that cannot replace its target, for example a file loaded with
+`require_relative` under `--isolation=process`, is an `error` instead: the child never tested the
+mutation. That run exits `2`.
 
 ```sh
 sabaku run --min-score=70 --report=json --output=mutation.json
@@ -90,7 +92,7 @@ tier has no test at all: the suite only exercises the ten-item tier.
 | `--require=PATH` | none | require after coverage starts, before the tests (repeatable) |
 | `--setup=PATH` | none | Ruby file with boot hooks for Rails and friends |
 | `--[no-]coverage` | on | test selection; `--no-coverage` runs the whole suite per mutant |
-| `--[no-]weak` | on | probe the dry run and decide uninfected survivors without running them |
+| `--[no-]weak` | on | probe mutants that share a file and selected tests to decide uninfected survivors |
 | `--[no-]kill-matrix` | off | run every selected test against each killed mutant and report redundant tests; the score does not change |
 | `--isolation=fork\|process` | `fork` | reload a preloaded suite, or boot a fresh process |
 | `--report=terminal\|json\|quiet` | `terminal` | output |
@@ -101,7 +103,52 @@ tier has no test at all: the suite only exercises the ten-item tier.
 
 Run it from the project root. `lib` and `test` are put on `$LOAD_PATH`, and test files
 are discovered with `test/**/*_test.rb`. Set `SABAKU_TEST_GLOB`
-to override the pattern. Set `SABAKU_NO_CACHE=1` to ignore the result cache.
+to override the pattern. If no files match or the matched files register no tests,
+`run` exits `2` rather than reporting the mutants as uncovered. Set `SABAKU_NO_CACHE=1`
+to ignore the result cache.
+
+If a test forks internally, Sabaku uses the Minitest result returned by the test, but Ruby
+line coverage does not include work done only in that child. To measure those tests, set
+`SABAKU_TEST_GLOB` to the relevant test files and run with `--no-coverage`. Lines executed
+only during suite boot also have no per-test line coverage. To test boot-only changes,
+run with `--no-coverage` so the mutation is in place when the suite loads. Use
+`--isolation=process` for that. If the target is loaded with `require_relative`, the first-load
+surface cannot replace it, so use `--isolation=fork` when the file can be loaded twice, or
+replay the mutation in a disposable copy. `--isolation=fork` reloads the target after the suite
+has loaded, which reaches boot-time code only when the file can be evaluated again.
+
+Weak probes run only in fork isolation. When the parent already has a background Ruby thread,
+the setup file defines `before_fork`, `child_start`, or `before_test_run`, or a probe group
+fails, that group's mutants go through the normal run against the mutated code.
+
+### Local runs for decisions
+
+1. Use a checkout you trust and a disposable test database. Sabaku runs your project's code
+   and tests with your local permissions. Process isolation is not a sandbox.
+2. Run the project's normal Minitest command first. Keep Sabaku's baseline check enabled too.
+3. Start with the file you changed. For a reference run, disable the cache and test selection,
+   and apply each mutation in a fresh Ruby process:
+
+   ```sh
+   SABAKU_NO_CACHE=1 bundle exec sabaku run lib/pricing.rb \
+     --no-coverage --isolation=process --jobs=1 \
+     --report=quiet --output=mutation-reference.json
+   ```
+
+   Use `bundle exec` if Sabaku is in your bundle. Process isolation cannot replace the target
+   when `require_relative` loads it. For a target that can be loaded twice, try fork isolation.
+   Otherwise replay the mutation in a disposable copy with the native test command.
+4. Check the exit code and the per-mutant results. Do not use a score from a run that exits `2`
+   or measures no mutants. Review `error`, `uncovered`, `skipped`, and `timeout` before
+   comparing scores. Re-run decisions that matter by applying the exact mutation in a disposable
+   copy and running the normal Minitest command.
+
+Use the default coverage selection for faster feedback after validating it against a reference run
+for your project. A line can be `uncovered` because the sampler could not attribute its execution
+to any test. The cache fingerprints the test tree and Ruby files under `app/`, `config/`, and
+`lib/`. Leave it off when changing inputs it does not fingerprint, such as database contents,
+`db/schema.rb`, migrations, fixture data, installed gems, or environment variables not passed
+with `--env`.
 
 ### Kill matrix
 
@@ -133,9 +180,9 @@ kept list and the unique counts as advice, not a settled answer. Rows are cached
 warmed without the flag only pays for the tails. Runs with `--baseline` and `--no-baseline`
 use separate cache entries, so a verified run does not reuse unverified kills.
 
-A mutant id is `sha1(path, scope, AST path, operator, replacement)`, so moving a method down a
-file keeps its cached verdict. Editing the method changes the id of every mutant inside it, which
-is the smallest unit the cache can safely reuse.
+A mutant id is `sha1(path, scope, AST path, operator, replacement)`. It can remain unchanged
+when a method moves. A stable id does not imply a cache hit. The verdict also depends on the
+mutated file contents, the suite, and other campaign inputs.
 
 ## What it does, in five stages
 
@@ -161,10 +208,10 @@ CoverageMap (which test hits which line) --- tests_for ---> selected test ids --
    random draw, so two runs on the same code keep the same mutants and the cache stays usable.
 4. **Collect coverage.** The suite runs once, instrumented, and every test's newly-hit lines are
    recorded. A mutant with no covering test is `uncovered`: not run, not scored.
-5. **Probe the values.** The suite runs a second time with probe-instrumented copies of the
-   mutated files loaded over the originals. A probe returns the original value, then evaluates
-   each replacement against it. Every covering test that reached the expression is recorded, and
-   a mutant no test saw change is `survived` with reason `not_infected`, without a child.
+5. **Probe the values.** In fork isolation, one probe child reloads an instrumented file for
+   each group of mutants with the same selected tests. A probe returns the original value and
+   checks each replacement against it. When every selected test reaches the expression and sees
+   no value change, the mutant is `survived` with reason `not_infected`, without a strong run.
 6. **Execute.** For each remaining mutant the parent forks, the child re-evaluates the mutated
    file, runs the selected tests, and reports through a pipe. The parent enforces the deadline,
    kills and reaps, and classifies the exit. A survivor gets `reason: not_detected`.
@@ -248,13 +295,12 @@ These are real and deliberate; know them before trusting a score.
   `require` or `autoload`: the file's first load. A retry that still cannot load is `skipped`
   with the reason. Neither is scored. `--isolation=process` uses the same first-load loader for
   every mutant.
-- **Per-test coverage is collected by running the suite once, instrumented. The weak pass then
-  runs only the tests that can reach a probe.** On a large suite the first pass dominates the
-  fixed cost of a campaign, and the tests a probe needs run twice. Neither pass is cached.
-  `--no-weak` removes the second pass.
-- **Weak probes only decide pure expressions.** Arithmetic, relational and logical nodes over
-  literals, locals, ivars, `self` and constants. A method call anywhere in the expression keeps
-  its mutant on the real-run path, so a missing `not_infected` label is not a correctness bug.
+- **Per-test coverage runs the instrumented suite once.** A test can run again in each probe
+  group that selects it. Neither pass is cached. `--no-weak` removes the probe pass.
+- **Weak probes are a shortcut for restricted expression shapes.** They compare values of
+  arithmetic, relational and logical expressions over literals, locals, ivars, `self` and
+  constants. The comparison assumes evaluating the operators has no observable side effects.
+  Use `--no-weak` when that assumption does not hold.
 - **Lines executed only at load time** are not attributed to any test, so a mutant whose only
   execution is class-body code is `uncovered`.
 - **An endless method (`def m = expr`) never reports a per-test hit** on its own line: Ruby marks

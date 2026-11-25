@@ -281,10 +281,8 @@ module Sabaku
 
       sampler = Adapters::CoverageSampler.new(cfg, adapter, sources, mutants: mutants)
       [sampler.call, sampler.weak_report]
-    rescue BaselineError, BootError
-      # Not a coverage problem: the project has to fix its suite or its setup.
-      # Falling back to running every test would score failing tests as kills,
-      # and a boot hook that did not run would silently change the measurement.
+    rescue BaselineError, BootError, TestDiscoveryError
+      # Disabling selection cannot fix a broken or missing suite or a failed boot.
       raise
     rescue StandardError, LoadError => e
       @err.puts("mutation: coverage collection failed (#{e.class}: #{e.message})")

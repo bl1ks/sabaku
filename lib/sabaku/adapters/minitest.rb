@@ -24,9 +24,8 @@ module Sabaku
     #
     #   * Minitest::Runnable.run_one_method no longer exists
     #   * Minitest::Runnable.run(klass, method, reporter) still exists, but a
-    #     direct `klass.new(method).run` already returns a Minitest::Result and
-    #     captures assertion failures on the instance (the Result object is a
-    #     clean view of it), so no raising reporter plumbing is needed.
+    #     direct `klass.new(method).run` already returns a Minitest::Result,
+    #     so no raising reporter plumbing is needed.
     #   * Minitest::Test#run takes no arguments (minitest 5 took a reporter).
     #   * Reporter classes are Minitest::AbstractReporter / CompositeReporter /
     #     SummaryReporter / ProgressReporter; Minitest::Test has no `reporter=`.
@@ -68,25 +67,21 @@ module Sabaku
 
       def preload!
         return self if @preloaded
+        raise @discovery_error if @discovery_error
 
         @root = Dir.pwd
         setup_load_path!
         require "minitest"
         ::Minitest.seed ||= 0
 
-        @test_files = test_files
-        if @test_files.empty?
-          raise Sabaku::Error,
-                "no minitest files matched #{MINITEST_GLOB.inspect} under #{@root}"
-        end
+        files = test_files
+        registry_before = ::Minitest::Runnable.runnables.dup
+        load_without_autorun(files)
 
-        @registry_before = ::Minitest::Runnable.runnables.dup
-        load_without_autorun(@test_files)
-
-        @classes = discover_test_classes(@test_files)
+        classes = discover_test_classes(files, registry_before)
         @id_to_pair = {}
         @test_ids = []
-        @classes.each do |klass|
+        classes.each do |klass|
           test_methods_for(klass).each do |method_name|
             id = "#{safe_class_name(klass)}##{method_name}"
             @test_ids << id
@@ -96,14 +91,26 @@ module Sabaku
         @test_ids.sort!
         @test_ids.uniq!
 
+        if @test_ids.empty?
+          # Minitest registers classes even if they have no runnable methods.
+          unregister_test_classes(classes | (::Minitest::Runnable.runnables - registry_before))
+          raise TestDiscoveryError,
+                "no runnable minitest tests found in matched files under #{root}; " \
+                "check your test definitions and SABAKU_TEST_GLOB"
+        end
+
         # A preloaded minitest project must not leak its test classes into the
         # embedding process: minitest/autorun installs an at_exit hook which
         # would otherwise run the whole suite again (and again) at exit. The
         # adapter owns these classes now; `run` uses @id_to_pair.
-        unregister_test_classes(@classes)
+        unregister_test_classes(classes)
 
         @preloaded = true
         self
+      rescue TestDiscoveryError => e
+        # Preparing the next mutant can ask for test IDs again. Do not rerun the suite's load hooks.
+        @discovery_error = e
+        raise
       end
 
       def test_ids
@@ -165,7 +172,10 @@ module Sabaku
       def discover_test_files(default_glob)
         pattern = ENV["SABAKU_TEST_GLOB"]
         pattern = default_glob if pattern.nil? || pattern.empty?
-        Dir.glob(File.expand_path(pattern, root)).select { |file| File.file?(file) }.sort
+        files = Dir.glob(File.expand_path(pattern, root)).select { |file| File.file?(file) }.sort
+        raise TestDiscoveryError, "no minitest files matched #{pattern.inspect} under #{root}" if files.empty?
+
+        files
       end
 
       def repo_relative(path)
@@ -191,16 +201,13 @@ module Sabaku
         end
 
         klass, method_name = pair
-        # A project may override `run` (Active Support's isolation module does,
-        # to fork the test). Anything it returns that is not a Result must come
-        # back as this test's failure, not as an exception that takes the child
-        # down: the adapter contract is to never raise for a failing test.
+        # Active Support's isolation runs the test in a fork. The returned
+        # result records failures that the parent instance never sees.
         begin
-          instance = klass.new(method_name)
-          result = instance.run
-          return nil if result.passed? || result.skipped? || instance.passed? || instance.skipped?
+          result = klass.new(method_name).run
+          return nil if result.passed? || result.skipped?
 
-          failure = result.failures.first || instance.failures.first
+          failure = result.failures.first
           # An assertion failure is identified by failed_id; only an unexpected
           # exception carries an Exception worth reporting separately.
           Failure.new(error: failure.is_a?(::Minitest::UnexpectedError) ? failure.error : nil)
@@ -250,9 +257,9 @@ module Sabaku
       # loaded. The ObjectSpace pass makes a second preload of an
       # already-defined test file work even though re-opening a class does not
       # fire Minitest::Runnable.inherited again.
-      def discover_test_classes(test_files)
+      def discover_test_classes(test_files, registry_before)
         file_set = test_files.map { |file| File.expand_path(file) }
-        candidates = ::Minitest::Runnable.runnables - @registry_before
+        candidates = ::Minitest::Runnable.runnables - registry_before
 
         ::ObjectSpace.each_object(Class) do |klass|
           next unless klass < ::Minitest::Test

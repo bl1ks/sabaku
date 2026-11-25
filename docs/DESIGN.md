@@ -170,8 +170,13 @@ TestSelection#tests_for(mutant, source)   -> Array[String], ordered by reach the
 ```
 
 The runner and the coverage sampler both ask `TestSelection` which tests a mutant needs, so the
-weak pass runs exactly the union of those answers. A second copy of the rule would drift, and a
-test the runner picks but the probe pass skipped would turn a decided mutant into `:unknown`.
+weak pass groups eligible mutants by path and the exact ordered list of selected tests. After
+coverage and baseline verification, the sampler forks a child for each group. The child reloads
+only that file, runs only those tests in that order, and returns observations and diagnostics.
+Each probe starts from the same unprobed Ruby memory as a strong fork. Forking does not isolate
+external files, sockets, or databases. Sabaku uses strong execution instead when the platform
+cannot fork, process isolation is selected, the parent has background Ruby threads, or the
+campaign uses isolation hooks. A failed probe provides no shortcut verdicts for its group.
 
 ```ruby
 # lib/sabaku/adapters/minitest.rb
@@ -184,8 +189,18 @@ Outcome = Data.define(:ok, :failed_id, :error)   # ok: Boolean, error: Exception
 Sweep = Data.define(:failed_ids)                 # every id that failed, in the given order
 ```
 
+Discovery fails if no files match the test glob or the matched files expose no runnable test
+methods. The CLI exits `2`; disabling coverage cannot fix a missing suite.
+
 `preload!` then repeated `run(ids)` in forked children is the fast path. `MinitestAdapter#run` must never
-raise for an ordinary test failure, and must never call `exit`.
+raise for an ordinary test failure, and must never call `exit`. The result returned by a test's
+`run` determines its verdict. A test that forks can return a failing result while its parent
+instance still has an empty failure list. `run` and `sweep` use the same verdict. Cache
+version 4 rejects verdicts produced before the forked-result and weak probe fixes.
+
+Per-test line deltas exclude work done during suite boot or only in a test's own child
+process. Bypass line-based selection with `--no-coverage` for these cases. For boot-only
+changes, also use `--isolation=process` so the mutation is in place when the suite loads.
 
 ```ruby
 # lib/sabaku/runner.rb
@@ -287,7 +302,8 @@ Ruby has no supported API to replace a defined method body, so the child re-exec
 file after the splice:
 
 1. Parent: `preload!` loads the framework and the project tests once. Test code is now resident.
-2. Per mutant: `fork`.
+2. Per mutant: `fork`. The child leads its own process group, so the deadline also kills
+   processes the test started itself.
 3. Child: `eval(mutant.splice(source.text), absolute_path, 1)`. Re-executing the file re-opens the
    classes it declares and replaces their method bodies. The original path is kept so
    `require_relative` and `__FILE__` resolve as they do normally.
@@ -317,9 +333,10 @@ second load or only the first load caused becomes `:error` with `unverified kill
 Limits, documented in the README and reported rather than silently passed:
 `require_relative` and files something loaded before the loader was installed cannot be
 intercepted. When the target was already loaded, the child names that instead of evaluating over
-a copy, and the mutant is `:skipped`. Mutations inside `define_method` blocks, inside
-`Struct`/`Data` field lists, or in a file whose reload redefines a constant differently still
-raise, and land in the reload-control branch.
+a copy. On the fork path the mutant is `:skipped`; under `--isolation=process` it is `:error`,
+because a process child cannot tell that miss from a broken setup. Mutations inside
+`define_method` blocks, inside `Struct`/`Data` field lists, or in a file whose reload redefines a
+constant differently still raise, and land in the reload-control branch.
 
 `isolation: :process` replaces steps 2 to 4 with a fresh `ruby` process per mutant running the
 minitest adapter with the selected test ids in the environment; it uses the same first-load loader
@@ -329,14 +346,18 @@ for every mutant. Slower, and the fallback surface for a file that fork isolatio
 
 `Cache` stores one entry per `Runner#cache_key`, which hashes:
 
-- the cache format version and the campaign fingerprint (test tree, setup, ENV, `--require`,
-  isolation, baseline policy, weak mode, timeout)
+- the cache format version and the campaign fingerprint (test tree, Ruby files under `app/`,
+  `config/`, and `lib/`, setup, configured ENV, `--require`, isolation, baseline policy, weak
+  mode, timeout)
 - `Mutant#id` (path, scope, AST path, operator, replacement)
 - sha256 of the full mutated source that would be loaded
 - Ruby version and the selected test ids
 
-A hit skips the child and reports the stored status and reason with duration 0. `:uncovered`
-results are not stored. `SABAKU_NO_CACHE` is the kill switch.
+A hit skips the child and reports the stored status and reason with duration 0. Only killed and
+survived rows are stored; `:uncovered`, `:error`, `:skipped`, `:timeout`, and first-load verdicts
+are not. The project digest is not a runtime dependency trace. Database state, `db/schema.rb`,
+migrations, fixture data, and installed gems can change a verdict without changing it. Use
+`SABAKU_NO_CACHE=1` for runs that must not reuse earlier verdicts.
 
 A killed entry may also carry `killers`, its kill-matrix row. The key is optional, so the format
 version does not move. A malformed row is dropped and the status kept, and a store without

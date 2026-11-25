@@ -63,6 +63,9 @@ re-runs one failing test with the file loaded a second time and no mutation. The
 index is the mutant's index, or `-1` for the baseline, so a hook that clones a database per index
 gives the baseline its own copy.
 
+If `before_fork`, `child_start`, or `before_test_run` is configured, Sabaku skips the optional
+weak probe. The probe runs before the mutation pool and cannot use the pool's database setup.
+
 ## Why eager load
 
 A mutation is applied by re-evaluating one file in the child. If the constant it defines has not

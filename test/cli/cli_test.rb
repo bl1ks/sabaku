@@ -4,6 +4,7 @@ require_relative "../test_helper"
 require "tmpdir"
 require "stringio"
 require "json"
+require "open3"
 
 class CLITest < Minitest::Test
   def in_project
@@ -19,6 +20,12 @@ class CLITest < Minitest::Test
     err = StringIO.new
     code = Sabaku::CLI.start(argv, out: out, err: err)
     [code, out.string, err.string]
+  end
+
+  def run_executable(*args)
+    bin = File.expand_path("../../bin/sabaku", __dir__)
+    out, err, status = Open3.capture3(RbConfig.ruby, bin, *args)
+    [status.exitstatus, out, err]
   end
 
   def test_list_help_prints_the_options_and_lists_nothing
@@ -180,11 +187,12 @@ class CLITest < Minitest::Test
         end
       RUBY
 
-      code, out, err = start(["run", "lib/tier_gate.rb", "--fail-fast", "--jobs=1", "--report=json"])
+      code, out, err = run_executable("run", "lib/tier_gate.rb", "--fail-fast", "--jobs=1", "--report=json")
       payload = JSON.parse(out.lines.last)
 
       assert_equal 0, code, err
       assert_equal 1, payload["survived"], "the tier boundary is the survivor"
+      assert_equal({ "not_infected" => 1 }, payload["survived_reasons"])
       assert_equal 0, payload["killed"], "the killable mutants must not run after the halt"
       assert_operator payload["skipped"], :>=, 1
       halted = payload["results"].find { |result| result["status"] == "skipped" }
@@ -236,6 +244,53 @@ class CLITest < Minitest::Test
     end
   end
 
+  def test_run_rejects_minitest_files_without_runnable_tests
+    code, out, err = run_empty_suite
+
+    assert_equal 2, code, "#{err}\n#{out}"
+    assert_includes err, "no runnable minitest tests found"
+    assert_empty out
+    refute_includes err, "continuing without coverage-based selection"
+  end
+
+  def test_process_run_without_coverage_rejects_minitest_files_without_runnable_tests
+    code, out, err = run_empty_suite("--no-coverage", "--isolation=process")
+
+    assert_equal 2, code, "#{err}\n#{out}"
+    assert_includes err, "no runnable minitest tests found"
+  end
+
+  def test_empty_suite_is_loaded_only_once_with_multiple_mutants
+    in_project do
+      FileUtils.mkdir_p("test")
+      File.write("test/subject_test.rb", <<~RUBY)
+        require "minitest/autorun"
+        File.open("test_loads", "a") { |file| file.puts "loaded" }
+      RUBY
+
+      code, out, err = run_executable("run", "lib", "--report=json", "--per-line=all",
+                                      "--no-coverage", "--isolation=process", "--env=SABAKU_TEST_GLOB=",
+                                      "--env=SABAKU_NO_CACHE=1")
+
+      assert_equal 2, code, "#{err}\n#{out}"
+      assert_operator JSON.parse(out).fetch("mutants"), :>, 1
+      assert_equal ["loaded"], File.readlines("test_loads", chomp: true)
+    end
+  end
+
+  def test_run_reports_the_effective_glob_when_no_minitest_files_match
+    in_project do
+      glob = "spec/**/*_case.rb"
+      code, out, err = run_executable("run", "lib", "--report=json",
+                                      "--env=SABAKU_TEST_GLOB=#{glob}", "--env=SABAKU_NO_CACHE=1")
+
+      assert_equal 2, code, err
+      assert_includes err, "no minitest files matched #{glob.inspect}"
+      assert_empty out
+      refute_includes err, "continuing without coverage-based selection"
+    end
+  end
+
   def test_a_campaign_where_no_mutant_can_run_exits_2
     in_project do
       FileUtils.mkdir_p("test")
@@ -283,7 +338,7 @@ class CLITest < Minitest::Test
       FileUtils.mkdir_p("test")
       write_test("assert_equal 5, Spin.new.sub(5, 0)\n", basename: "spin", klass: "SpinTest")
 
-      code, out, err = start(["run", "lib", "--operators=aor", "--per-line=all", "--report=json"])
+      code, out, err = run_executable("run", "lib", "--operators=aor", "--per-line=all", "--report=json")
       payload = JSON.parse(out.lines.last)
 
       assert_equal 0, code, err
@@ -355,6 +410,16 @@ class CLITest < Minitest::Test
   end
 
   private
+
+  def run_empty_suite(*options)
+    in_project do
+      FileUtils.mkdir_p("test")
+      File.write("test/subject_test.rb", "require \"minitest/autorun\"\n")
+
+      run_executable("run", "lib", "--report=json", "--env=SABAKU_TEST_GLOB=",
+                     "--env=SABAKU_NO_CACHE=1", *options)
+    end
+  end
 
   def with_env(values)
     previous = values.keys.to_h { |key| [key, ENV.fetch(key, nil)] }

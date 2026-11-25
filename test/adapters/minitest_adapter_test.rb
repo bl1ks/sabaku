@@ -45,6 +45,42 @@ class MinitestAdapterTest < Minitest::Test
     end
   end
 
+  def test_run_reports_a_forked_assertion_failure
+    in_project("forked_minitest", glob: "test/*_case.rb") do
+      adapter = Sabaku::Adapters::MinitestAdapter.new.preload!
+      id = "ForkedResultTest#test_assertion_failure"
+
+      outcome = adapter.run([id])
+      refute outcome.ok
+      assert_equal id, outcome.failed_id
+      assert_nil outcome.error
+    end
+  end
+
+  def test_run_reports_a_forked_unexpected_error
+    in_project("forked_minitest", glob: "test/*_case.rb") do
+      adapter = Sabaku::Adapters::MinitestAdapter.new.preload!
+      id = "ForkedResultTest#test_unexpected_error"
+
+      outcome = adapter.run([id])
+      refute outcome.ok
+      assert_equal id, outcome.failed_id
+      assert_instance_of RuntimeError, outcome.error
+      assert_equal "unexpected child error", outcome.error.message
+    end
+  end
+
+  def test_sweep_uses_forked_results_and_excludes_passes_and_skips
+    in_project("forked_minitest", glob: "test/*_case.rb") do
+      adapter = Sabaku::Adapters::MinitestAdapter.new.preload!
+      non_failures = %w[ForkedResultTest#test_pass ForkedResultTest#test_skip]
+
+      assert adapter.run(non_failures).ok
+      assert_equal %w[ForkedResultTest#test_assertion_failure ForkedResultTest#test_unexpected_error],
+                   adapter.sweep(adapter.test_ids).failed_ids
+    end
+  end
+
   def test_unknown_id_is_an_error_outcome_not_an_exception
     in_project("minitest_calc") do
       adapter = Sabaku::Adapters::MinitestAdapter.new
@@ -97,8 +133,12 @@ class MinitestAdapterTest < Minitest::Test
       original = Odd.method(:value)
       Odd.define_singleton_method(:value) { 0 }
 
-      assert_equal %w[OddRunTest#test_value], adapter.sweep(%w[OddRunTest#test_value]).failed_ids
-      refute adapter.run(%w[OddRunTest#test_value]).ok
+      ids = %w[OddRunTest#test_value]
+      assert_equal ids, adapter.sweep(ids).failed_ids
+      outcome = adapter.run(ids)
+      refute outcome.ok
+      assert_equal ids.first, outcome.failed_id
+      assert_kind_of StandardError, outcome.error
     ensure
       Odd.define_singleton_method(:value, original) if original
     end

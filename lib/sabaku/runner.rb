@@ -405,12 +405,13 @@ module Sabaku
 
       pid = fork do
         reader.close
+        lead_own_group
         fork_child(entry, writer)
       end
 
       writer.close
       Job.new(pid: pid, reader: reader, started_at: started,
-              deadline: started + @timeout, entry: entry, pgroup: false)
+              deadline: started + @timeout, entry: entry, pgroup: true)
     rescue StandardError => e
       close_quietly(writer)
       close_quietly(reader)
@@ -424,16 +425,25 @@ module Sabaku
 
       pid = fork do
         reader.close
+        lead_own_group
         control_child(control, writer)
       end
 
       writer.close
       Job.new(pid: pid, reader: reader, started_at: started,
-              deadline: started + @timeout, control: control, pgroup: false)
+              deadline: started + @timeout, control: control, pgroup: true)
     rescue StandardError => e
       close_quietly(writer)
       close_quietly(reader)
       @controls[control.key] = { ok: false, failed_id: nil, message: "#{e.class}: #{e.message}" }
+      nil
+    end
+
+    # A test can start its own processes. The child leads a new process group so
+    # the deadline kills those processes too, not only the direct child.
+    def lead_own_group
+      Process.setpgid(0, 0)
+    rescue SystemCallError, NotImplementedError
       nil
     end
 
@@ -467,12 +477,13 @@ module Sabaku
       started = clock
       pid = fork do
         reader.close
+        lead_own_group
         fork_sweep_child(sweep, writer)
       end
 
       writer.close
       Job.new(pid: pid, reader: reader, started_at: started,
-              deadline: started + @timeout, sweep: sweep, pgroup: false)
+              deadline: started + @timeout, sweep: sweep, pgroup: true)
     rescue StandardError
       close_quietly(writer)
       close_quietly(reader)

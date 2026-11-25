@@ -3,9 +3,7 @@
 require "digest"
 
 module Sabaku
-  # The campaign inputs that sit outside the mutated source but still decide what
-  # running a mutant means. A cache key that leaves any of them out answers a
-  # question the previous campaign never asked:
+  # Campaign inputs beyond the mutated source that can change a verdict:
   #
   #   * a test whose body gained an assertion keeps its id, so the id alone says
   #     nothing about whether the test would notice the mutant now
@@ -16,13 +14,14 @@ module Sabaku
   #
   # The test digest covers every `.rb` under the test directories, not only the
   # `*_test.rb` files: a test helper is part of the suite and changes it just as
-  # often. Files loaded from installed gems are out of reach here and out of
-  # scope for a cache that has to stay cheap.
+  # often. Ruby files under app/, config/, and lib/ can also affect a verdict
+  # without a change to the mutated file. This is not a runtime dependency trace.
   Fingerprint = Data.define(:digest) do
     def self.for(config, adapter)
       baseline = config.respond_to?(:baseline) ? config.baseline : true
       parts = [
         "tests=#{test_digest(adapter)}",
+        "project=#{project_digest(adapter.root.to_s)}",
         "setup=#{setup_digest(config)}",
         "env=#{stable(config.env)}",
         "requires=#{stable(config.requires)}",
@@ -41,6 +40,17 @@ module Sabaku
       digest = Digest::SHA256.new
       files.uniq.sort.each do |file|
         digest << file.delete_prefix(prefix) << "\u0000" << Digest::SHA256.file(file).hexdigest
+      end
+      digest.hexdigest
+    end
+
+    def self.project_digest(root)
+      digest = Digest::SHA256.new
+      Dir.glob("{app,config,lib}/**/*.rb", base: root).sort.each do |relative|
+        file = File.join(root, relative)
+        next unless File.file?(file)
+
+        digest << relative << "\u0000" << Digest::SHA256.file(file).hexdigest
       end
       digest.hexdigest
     end

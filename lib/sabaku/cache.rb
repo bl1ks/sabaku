@@ -26,7 +26,7 @@ module Sabaku
   # `ENV["SABAKU_NO_CACHE"]` is the kill switch; it is read here rather
   # than added to the frozen Config.
   class Cache
-    FORMAT_VERSION = 3
+    FORMAT_VERSION = 4
     KNOWN_STATUSES = %i[killed survived timeout error uncovered].freeze
     FALSE_VALUES = %w[0 false no off].freeze
     FILE_NAME = ".sabaku-cache.json"
