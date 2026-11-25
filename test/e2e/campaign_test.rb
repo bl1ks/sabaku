@@ -176,6 +176,31 @@ class CampaignTest < Minitest::Test
     assert_equal 0, payload["error"]
   end
 
+  def test_kill_matrix_does_not_reuse_unverified_killers_with_baseline
+    root = File.expand_path("../adapters/fixtures/sweep_reload_minitest", __dir__)
+    env = { "SABAKU_NO_CACHE" => nil, "SABAKU_TEST_GLOB" => "test/*_case.rb" }
+    Dir.mktmpdir("sabaku-e2e") do |dir|
+      diff = File.join(dir, "diff.json")
+      report = File.join(dir, "report.json")
+      File.write(diff, JSON.generate("lib/load_counter.rb" => [13]))
+      args = ["run", "lib/load_counter.rb", "--operators=literal", "--diff=#{diff}",
+              "--no-coverage", "--no-weak", "--kill-matrix", "--report=quiet", "--output=#{report}"]
+
+      _out, err, code = run_cli_at(root, *args, "--no-baseline", env: env)
+      assert_equal 0, code, err
+      unchecked = JSON.parse(File.read(report)).fetch("results").fetch(0)
+      assert_equal %w[LoadCounterTest#test_a_value LoadCounterTest#test_b_loaded_once],
+                   unchecked.fetch("kills").fetch("killers")
+
+      _out, err, code = run_cli_at(root, *args, "--baseline", env: env)
+      assert_equal 0, code, err
+      checked = JSON.parse(File.read(report)).fetch("results").fetch(0)
+      assert_equal "killed", checked.fetch("status")
+      assert_equal "LoadCounterTest#test_a_value", checked.fetch("failed_test")
+      assert_nil checked["kills"]
+    end
+  end
+
   # matrix_minitest has one test per verdict. Under `a + b -> a * b`, test_add_wait hangs after
   # the first failure, so that mutant stays killed with no row and the add tests are provisional.
   def test_kill_matrix_reports_each_verdict_and_keeps_the_score

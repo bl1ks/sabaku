@@ -20,12 +20,14 @@ module Sabaku
   # scope for a cache that has to stay cheap.
   Fingerprint = Data.define(:digest) do
     def self.for(config, adapter)
+      baseline = config.respond_to?(:baseline) ? config.baseline : true
       parts = [
         "tests=#{test_digest(adapter)}",
         "setup=#{setup_digest(config)}",
         "env=#{stable(config.env)}",
         "requires=#{stable(config.requires)}",
         "isolation=#{config.isolation}",
+        "baseline=#{!!baseline}",
         "weak=#{config.respond_to?(:weak) ? config.weak : false}",
         "timeout=#{format("%.6f", config.timeout)}"
       ]

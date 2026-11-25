@@ -330,7 +330,7 @@ for every mutant. Slower, and the fallback surface for a file that fork isolatio
 `Cache` stores one entry per `Runner#cache_key`, which hashes:
 
 - the cache format version and the campaign fingerprint (test tree, setup, ENV, `--require`,
-  isolation, weak mode, timeout)
+  isolation, baseline policy, weak mode, timeout)
 - `Mutant#id` (path, scope, AST path, operator, replacement)
 - sha256 of the full mutated source that would be loaded
 - Ruby version and the selected test ids
