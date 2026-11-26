@@ -56,6 +56,28 @@ class CallTest < Minitest::Test
     assert_includes error.message, "does not parse"
   end
 
+  def test_sorbet_runtime_calls_keep_their_shape
+    sources = [
+      "T.let(value, String)\n",
+      "T.must(value)\n",
+      "T.cast(value, Integer)\n",
+      "T::Configuration.default_checked_level = :always\n"
+    ]
+    sources.each do |text|
+      assert_empty replacements(text), "expected no call mutant for #{text.inspect}"
+    end
+  end
+
+  def test_sorbet_struct_declarations_keep_their_shape
+    assert_empty replacements("prop :currency, String, default: \"JPY\"\n")
+    assert_empty replacements("const :cents, Integer\n")
+  end
+
+  def test_a_call_on_a_domain_t_something_is_still_mutated
+    refute_empty replacements("Tax.rate(income)\n")
+    refute_empty replacements("Tee.size\n")
+  end
+
   def test_every_replacement_parses
     sources = [
       "x.slice(1, 2) { |v| v }\n",

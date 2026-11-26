@@ -14,8 +14,9 @@ module Sabaku
   #
   # The test digest covers every `.rb` under the test directories, not only the
   # `*_test.rb` files: a test helper is part of the suite and changes it just as
-  # often. Ruby files under app/, config/, and lib/ can also affect a verdict
-  # without a change to the mutated file. This is not a runtime dependency trace.
+  # often. Ruby files under app/, config/, lib/, and packs/ can also affect a
+  # verdict without a change to the mutated file; packs/ is application code in
+  # a packwerk project. This is not a runtime dependency trace.
   Fingerprint = Data.define(:digest) do
     def self.for(config, adapter)
       baseline = config.respond_to?(:baseline) ? config.baseline : true
@@ -37,6 +38,10 @@ module Sabaku
       root = adapter.root.to_s
       prefix = root.end_with?("/") ? root : "#{root}/"
       files = adapter.test_files.flat_map { |file| Dir.glob(File.join(File.dirname(file), "**/*.rb")) }
+      # A packwerk package's tests live under packs/<name>/test, and they
+      # require the app's own test helper from the root test/ directory, which
+      # is not beside them.
+      files.concat(Dir.glob(File.join(root, "test", "**/*.rb")))
       digest = Digest::SHA256.new
       files.uniq.sort.each do |file|
         digest << file.delete_prefix(prefix) << "\u0000" << Digest::SHA256.file(file).hexdigest
@@ -46,7 +51,7 @@ module Sabaku
 
     def self.project_digest(root)
       digest = Digest::SHA256.new
-      Dir.glob("{app,config,lib}/**/*.rb", base: root).sort.each do |relative|
+      Dir.glob("{app,config,lib,packs}/**/*.rb", base: root).sort.each do |relative|
         file = File.join(root, relative)
         next unless File.file?(file)
 

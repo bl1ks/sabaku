@@ -54,7 +54,12 @@ module Sabaku
       Failure = Data.define(:error)
       private_constant :Failure
 
-      MINITEST_GLOB = "test/**/*_test.rb"
+      # The default suite shape: the app's own tests, plus the tests a packwerk
+      # package keeps beside its code (`packs/<name>/test`). Rails' runner walks
+      # `test/**/*_test.rb` unless it is given paths, so a project whose suites
+      # live in packages would otherwise load no tests and every mutant would be
+      # reported uncovered.
+      MINITEST_GLOB = "{test,packs/*/test}/**/*_test.rb"
 
       attr_reader :root
 

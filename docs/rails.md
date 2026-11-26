@@ -5,9 +5,14 @@ Rails app needs is a boot sequence and a database that survives a fork, and both
 job. The `--setup` file is where a project states them.
 
 `fixture/rails_app` is a working example. `test/e2e/rails_test.rb` runs a campaign against it on
-SQLite, and `test/e2e/mysql_test.rb` runs the same app on MySQL. Build the image both use with
+SQLite, and `test/e2e/mysql_test.rb` runs the same app on MySQL. Build the image they use with
 `docker build -f docker/rails.Dockerfile -t sabaku:rails .`, then run `bin/check-rails` to
-execute both campaigns against a throwaway `mysql:8.4` container.
+execute every Rails campaign against a throwaway `mysql:8.4` container.
+
+`fixture/packs_app` is the Sorbet and Packwerk example. It has no database, because the two
+things it adds are not database work: its models use `sig`, `T.let`, `T.must` and `T::Struct`, and
+its tests live under `packs/pricing/test`. `test/e2e/packs_test.rb` runs `bin/packwerk validate`
+and then a campaign against the package; `bin/check-rails` runs it too.
 
 ## The setup file
 
@@ -208,10 +213,68 @@ its `<prefix>_*` databases behind. `after_campaign` drops by prefix, so a later 
 With the default pid-based prefix the next run uses a new namespace, so an orphaned set needs a
 manual `DROP DATABASE`.
 
+## Sorbet
+
+Nothing to hook. A signature is an ordinary Ruby call that sorbet-runtime evaluates when the class
+is defined, so the file reloads in a child the same way any other file does. Three things matter
+for a campaign.
+
+A `sig { ... }` block is type-level and carries no mutants. sorbet-runtime reads it once, when the
+class is defined; a test can observe the error a broken one raises, never the change a rewrite
+describes. Mutating it would spend the line on a mutant no assertion can kill for the right
+reason.
+
+The call shape of `T.let`, `T.must`, `T.cast`, `T.nilable`, `T.type_alias` and the `T::Struct`
+field declarations (`prop`, `const`) is not a mutation site either. Dropping the receiver of
+`T.let(value, String)` makes the method return `T`; removing an argument of `prop` rewrites the
+field list. The values beside the helpers still mutate: `T.let("single", String)` keeps its `str`
+mutant, and `prop :currency, String, default: "JPY"` keeps the one on the default.
+
+A file that defines a `T::Struct` cannot be re-evaluated, because sorbet-runtime raises when a
+field is defined a second time, even with no mutation. The runner sees the original file fail the
+same way and falls back to a fresh process per mutant, where the mutated file is the first load.
+Rails' autoload gets the mutation in at that first load, so those mutants are measured; each one
+pays for a boot. A project that loads the file with `require_relative` cannot be intercepted on
+that surface, so those mutants are `skipped` (the existing `require_relative` limit).
+
+Leave sorbet-runtime's checks on. A mutation that changes a method's return type then raises
+`TypeError` inside the method, and the test that called it is the killer; with the checked level
+set to `:never` the same mutant usually survives. Either policy measures the suite, but changing
+it between runs changes the score for a reason that has nothing to do with the tests.
+
+## Packwerk
+
+A package is a directory with a `package.yml`, and its code is ordinary autoloaded Ruby:
+`packs/pricing/app/models/pricing.rb` defines `Pricing` exactly as `app/models/pricing.rb` would,
+and the tests sit at `packs/pricing/test`. A campaign needs from the project only what Rails
+needs.
+
+- The package's `app/*` directories have to be autoload roots. `packs-rails` adds them; a project
+  without it adds `Dir[Rails.root.join("packs", "*", "app", "*")]` to both
+  `config.autoload_paths` and `config.eager_load_paths` in `config/application.rb`, which is what
+  `fixture/packs_app` does. The setup's `after_boot { Rails.application.eager_load! }` then covers
+  the packages too.
+- The adapter discovers `packs/*/test/**/*_test.rb` by default, next to `test/**/*_test.rb`. That
+  matters because Rails' own runner starts from `test/**/*_test.rb` unless it is given paths: a
+  project whose suites live in packages would otherwise load no tests, and every mutant would be
+  reported uncovered.
+
+Point the campaign at the application code and keep the test files out of the target:
+
+```sh
+bundle exec sabaku run packs --exclude='packs/*/test/**/*' --setup=sabaku.rb --jobs=4
+```
+
+Sabaku does not run packwerk. A dependency or privacy violation is a static fact about constant
+references, not behaviour a test can observe, so `bin/packwerk check` cannot kill a mutant and a
+mutation cannot create a violation a test should catch. Run `bin/packwerk validate` and
+`bin/packwerk check` as their own CI gate.
+
 ## What can be targeted
 
 Models, service objects, jobs, mailers, helpers, and controllers reached through integration tests
-all work: they are Ruby files loaded by the app.
+all work: they are Ruby files loaded by the app. Packages under `packs/` are the same: their
+`app/` tree is a set of Zeitwerk roots, so a campaign over `packs` measures them like `app/`.
 
 Leave out of scope for now: ERB templates, system tests (a browser process per mutant), ActionCable,
 initializers, routes, and `config/`. Constants redefined at boot, `define_method` bodies, and

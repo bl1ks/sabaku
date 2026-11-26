@@ -1,0 +1,4 @@
+# The root configuration `bin/packwerk init` writes. The adapter reads the
+# layout, not this file; it is here so the fixture is a real packwerk project.
+package_paths:
+  - "packs/*"

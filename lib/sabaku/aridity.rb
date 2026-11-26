@@ -17,6 +17,7 @@ module Sabaku
     ].freeze
     MAGIC_METHODS = %i[__method__ __dir__].freeze
     FROZEN_METHODS = %i[freeze frozen?].freeze
+    SORBET_SIGNATURE = :sig
     IVAR_WRITE_NODES = [
       Prism::InstanceVariableWriteNode,
       Prism::InstanceVariableOperatorWriteNode,
@@ -53,7 +54,7 @@ module Sabaku
       when Prism::IfNode, Prism::UnlessNode, Prism::WhileNode, Prism::UntilNode
         guarded_statement_arid?(node, ancestors)
       when Prism::CallNode
-        call_arid?(node)
+        sorbet_signature?(node) || call_arid?(node)
       when Prism::SourceFileNode
         true
       when Prism::StringNode, Prism::SymbolNode, Prism::InterpolatedStringNode
@@ -74,6 +75,15 @@ module Sabaku
       return false if body.empty?
 
       body.all? { |statement| arid?(statement, ancestors + [node]) }
+    end
+
+    # A Sorbet signature is type-level: sorbet-runtime evaluates the block once
+    # when the class is defined and keeps the result for its checks. Rewriting
+    # what it says cannot change behaviour a test observes, and a malformed
+    # block only stops the file from loading. The whole call, block included,
+    # is therefore arid rather than a source of skipped mutants.
+    def sorbet_signature?(node)
+      node.receiver.nil? && node.name == SORBET_SIGNATURE && !node.block.nil?
     end
 
     def call_arid?(node)

@@ -2,6 +2,7 @@
 
 require "tmpdir"
 require "fileutils"
+require "open3"
 
 require_relative "../test_helper"
 require "sabaku/runtime/first_load"
@@ -75,6 +76,37 @@ class FirstLoadTest < Minitest::Test
 
     refute instance.applied?
     assert instance.loaded_without_apply?
+  end
+
+  # Ruby 3.4's Gem::BUNDLED_GEMS.replace_require aliases Kernel#require, and
+  # Bundler runs it when it requires a bundled gem. The alias copies this hook
+  # and the wrapper calls the copy with Kernel as the receiver, where a `super`
+  # chain from a prepended module ends. Run it in a child: the aliasing would
+  # poison this process for every later test.
+  def test_the_require_hook_survives_bundled_gems_aliasing
+    script = <<~RUBY
+      require "tmpdir"
+      require "sabaku/runtime/first_load"
+      dir = Dir.mktmpdir
+      File.write(File.join(dir, "hook_probe.rb"), "HOOK_PROBE = :loaded\n")
+      $LOAD_PATH.unshift(dir)
+      loader = Sabaku::Runtime::FirstLoad.new(target: File.join(dir, "missing.rb"),
+                                              source: "", root: dir)
+      loader.install
+      Kernel.send(:alias_method, :sabaku_bundled_no_warning_require, :require)
+      Kernel.send(:define_method, :require) do |name|
+        Kernel.send(:sabaku_bundled_no_warning_require, name)
+      end
+      Kernel.send(:private, :require)
+      Kernel.send(:sabaku_bundled_no_warning_require, "hook_probe")
+      raise "the feature did not load" unless HOOK_PROBE == :loaded
+      puts "ok"
+    RUBY
+    lib = File.expand_path("../../lib", __dir__)
+    out, err, status = Open3.capture3(RbConfig.ruby, "-I", lib, "-e", script)
+
+    assert status.success?, "the require hook broke when RubyGems aliased it: #{err}"
+    assert_equal "ok\n", out
   end
 
   def test_a_file_the_project_never_loads_is_applied_explicitly

@@ -156,6 +156,16 @@ class MinitestAdapterTest < Minitest::Test
     end
   end
 
+  def test_packwerk_pack_tests_are_discovered_by_default
+    in_project("pack_project") do
+      adapter = Sabaku::Adapters::MinitestAdapter.new
+      adapter.preload!
+
+      assert_equal ["PackwerkPricingTest#test_bulk"], adapter.test_ids
+      assert adapter.run(adapter.test_ids).ok
+    end
+  end
+
   def test_preload_survives_classes_that_override_name_and_raise
     shadow = Class.new do
       def self.name(*)

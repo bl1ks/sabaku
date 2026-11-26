@@ -69,6 +69,41 @@ class AridityTest < Minitest::Test
     end
   end
 
+  def test_sorbet_signature_blocks_are_arid
+    built = source(<<~RUBY)
+      class Pricing
+        extend T::Sig
+
+        sig { params(volume: Integer).returns(Symbol) }
+        def tier(volume)
+          volume >= BULK ? :bulk : :single
+        end
+      end
+    RUBY
+    node, ancestors = find_node(built, Prism::CallNode, name: :sig)
+
+    assert @aridity.arid?(node, ancestors)
+    assert_empty analyze(built).select { |mutant| mutant.line == 4 },
+                 "a signature block is type-level and has no mutant"
+  end
+
+  def test_a_call_named_sig_without_a_block_is_not_arid
+    built = source("sig\n")
+    node, ancestors = find_node(built, Prism::CallNode, name: :sig)
+
+    refute @aridity.arid?(node, ancestors)
+  end
+
+  def test_a_sorbet_helper_argument_value_is_not_arid
+    built = source("T.let(\"open\", String)\n")
+    node, ancestors = find_node(built, Prism::CallNode, name: :let)
+
+    refute @aridity.arid?(node, ancestors)
+    operators = analyze(built).map(&:operator)
+    assert_includes operators, :str, "the value beside T.let is still a fault site"
+    refute_includes operators, :call, "the T.let call shape is not"
+  end
+
   def test_declaration_calls_are_arid
     text = <<~RUBY
       attr_accessor :a

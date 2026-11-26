@@ -1,0 +1,8 @@
+source "https://rubygems.org"
+
+# A Rails app that uses Sorbet and Packwerk. The test suite lives only inside
+# the package, so a campaign against `packs` also proves the adapter's default
+# discovery reaches `packs/*/test`.
+gem "rails", "~> 8.1.4"
+gem "sorbet-runtime", "~> 0.6.13729"
+gem "packwerk", "~> 3.3"

@@ -51,6 +51,28 @@ class FingerprintTest < Minitest::Test
     refute_equal before, digest
   end
 
+  def test_a_pack_test_covers_the_root_test_helper
+    pack_test = File.join(@dir, "packs", "pricing", "test", "pricing_test.rb")
+    FileUtils.mkdir_p(File.dirname(pack_test))
+    File.write(pack_test, "class PackPricingTest; end\n")
+    before = digest(Sabaku::Config.default, [pack_test])
+    File.write(@helper, "# the helper every pack test requires gained a hook\n")
+
+    refute_equal before, digest(Sabaku::Config.default, [pack_test]),
+                 "the root test helper is not beside the pack's tests but is part of them"
+  end
+
+  def test_changing_a_pack_changes_the_digest
+    pack = File.join(@dir, "packs", "pricing", "app", "models", "pricing.rb")
+    FileUtils.mkdir_p(File.dirname(pack))
+    File.write(pack, "class Pricing; end\n")
+    before = digest
+    File.write(pack, "class Pricing\n  def tier(volume) = volume\nend\n")
+
+    refute_equal before, digest,
+                 "a packwerk package is application code but the key did not move"
+  end
+
   def test_isolation_and_timeout_are_part_of_the_digest
     fork = digest(Sabaku::Config.default(isolation: :fork, timeout: 5.0))
     process = digest(Sabaku::Config.default(isolation: :process, timeout: 5.0))

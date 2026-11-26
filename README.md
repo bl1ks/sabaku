@@ -101,11 +101,11 @@ tier has no test at all: the suite only exercises the ten-item tier.
 | `--exclude=GLOB` | none | skip files |
 | `--limit=N` | none | cap the mutant count |
 
-Run it from the project root. `lib` and `test` are put on `$LOAD_PATH`, and test files
-are discovered with `test/**/*_test.rb`. Set `SABAKU_TEST_GLOB`
-to override the pattern. If no files match or the matched files register no tests,
-`run` exits `2` rather than reporting the mutants as uncovered. Set `SABAKU_NO_CACHE=1`
-to ignore the result cache.
+Run it from the project root. `lib` and `test` are put on `$LOAD_PATH`, and test files are
+discovered with `{test,packs/*/test}/**/*_test.rb`: the app's own suite and the suite a packwerk
+package keeps beside its code. Set `SABAKU_TEST_GLOB` to override the pattern. If no files match
+or the matched files register no tests, `run` exits `2` rather than reporting the mutants as
+uncovered. Set `SABAKU_NO_CACHE=1` to ignore the result cache.
 
 If a test forks internally, Sabaku uses the Minitest result returned by the test, but Ruby
 line coverage does not include work done only in that child. To measure those tests, set
@@ -229,7 +229,7 @@ CoverageMap (which test hits which line) --- tests_for ---> selected test ids --
 | `str` | non-empty string literal -> `""` | string literals |
 | `literal` | integer and float step by one, array and hash collapse to empty | integer, float, array, hash literals |
 | `selector` | method name swap (`xs.map` -> `xs.each`, `a << 1` -> `a >> 1`) | the method replacement table |
-| `call` | drop the receiver, drop the receiver and message, drop or nil an argument, lift a single argument into the call's place | call sites |
+| `call` | drop the receiver, drop the receiver and message, drop or nil an argument, lift a single argument into the call's place | call sites, except Sorbet's `T.*` helpers and the `prop` / `const` field declarations |
 | `cond` | branch predicate becomes `true` and `false` | `if`, `unless` |
 | `assign` | compound assignment becomes plain assignment (`x += 1` -> `x = 1`) | `+=`, `\|\|=`, `&&=`, ... |
 | `return` | the method's last expression becomes `nil` (`def value; compute; end` -> `nil`) | method bodies |
@@ -256,6 +256,8 @@ Suppressed because a unit test asserting them is not testing behaviour:
 - `puts`, `print`, `p`, `pp`, `warn`, `printf`, `$stdout.*`, `$stderr.*`
 - calls on `logger`, `@logger`, `Rails.logger`, `ActiveSupport::Logger`
 - `require`, `require_relative`, `load`, `autoload`
+- Sorbet `sig` blocks: sorbet-runtime reads them when the class is defined, so a test can only
+  see the error a broken one raises, never the change it describes
 - `attr_*`, `include`, `extend`, `prepend`, visibility methods, `alias_method`
 - writes to an all-uppercase constant
 - `initialize` bodies that only assign ivars, and `to_s` / `inspect` / `hash` / `==` / `eql?` /
@@ -277,6 +279,14 @@ fixtures, per-child SQLite copies, PostgreSQL templates, and MySQL clones, plus 
 cannot be targeted. `bin/check-rails` runs both campaigns, with a throwaway MySQL server for the
 MySQL half.
 
+Sorbet and Packwerk need no hook of their own. `sig` blocks are arid and the call shape of
+`T.let`, `T.must`, `T.cast`, `T.nilable` and the `T::Struct` field declarations is not a mutation
+site, so a campaign measures the method bodies instead of the type layer; the values beside those
+helpers still mutate. A packwerk package is ordinary autoloaded code under `packs/<name>/app`, so
+the setup's `eager_load!` covers it once the app puts those directories on `config.autoload_paths`
+(or uses `packs-rails`), and its suite under `packs/<name>/test` is discovered by default.
+`fixture/packs_app` is the working example and `test/e2e/packs_test.rb` is the campaign.
+
 ## Limits
 
 These are real and deliberate; know them before trusting a score.
@@ -287,6 +297,13 @@ These are real and deliberate; know them before trusting a score.
 - **`require_relative` and `__FILE__` resolve against the original path**, because the child
   evaluates the mutated text with that path. Files that depend on load order or on `END` blocks
   may not reload cleanly.
+- **A Sorbet `T::Struct` file is measured at its first load.** sorbet-runtime refuses to redefine
+  a field on a struct that is already defined, so re-evaluating the file in a forked child raises
+  even for a valid mutation. The runner sees the original file raise too and falls back to a fresh
+  process per mutant, where the mutated file is the first load. Rails' autoload gets the mutation
+  in there, so those mutants are measured, at the cost of a boot each. A project that loads the
+  file with `require_relative` cannot be intercepted on that surface, and those mutants are
+  `skipped`.
 - **A file that cannot be reloaded is measured at its first load.** When a child cannot load its
   file, the runner evaluates the original file once more in the same child shape. If only the
   mutated file raises, the mutant does not load and is `skipped` with that error. If the original
@@ -344,4 +361,4 @@ trusted.
 `docs/DESIGN.md` is the contract the implementation was built against: value objects, operator
 protocol, mutant lifecycle, aridity rules, and the minitest APIs that were verified by probing
 rather than guessed. `fixture/` holds the small projects the tests run against: a minitest calc,
-a load-time plugin, a source corpus, and a Rails app.
+a load-time plugin, a source corpus, a Rails app, and a Sorbet + Packwerk Rails app.

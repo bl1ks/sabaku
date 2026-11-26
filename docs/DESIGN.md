@@ -190,7 +190,9 @@ Sweep = Data.define(:failed_ids)                 # every id that failed, in the 
 ```
 
 Discovery fails if no files match the test glob or the matched files expose no runnable test
-methods. The CLI exits `2`; disabling coverage cannot fix a missing suite.
+methods. The CLI exits `2`; disabling coverage cannot fix a missing suite. The default glob is
+`{test,packs/*/test}/**/*_test.rb`, so a packwerk package's suite is part of the suite the
+adapter loads; `SABAKU_TEST_GLOB` replaces the pattern.
 
 `preload!` then repeated `run(ids)` in forked children is the fast path. `MinitestAdapter#run` must never
 raise for an ordinary test failure, and must never call `exit`. The result returned by a test's
@@ -347,8 +349,8 @@ for every mutant. Slower, and the fallback surface for a file that fork isolatio
 `Cache` stores one entry per `Runner#cache_key`, which hashes:
 
 - the cache format version and the campaign fingerprint (test tree, Ruby files under `app/`,
-  `config/`, and `lib/`, setup, configured ENV, `--require`, isolation, baseline policy, weak
-  mode, timeout)
+  `config/`, `lib/`, and `packs/`, setup, configured ENV, `--require`, isolation, baseline
+  policy, weak mode, timeout)
 - `Mutant#id` (path, scope, AST path, operator, replacement)
 - sha256 of the full mutated source that would be loaded
 - Ruby version and the selected test ids
@@ -371,6 +373,8 @@ Suppressed because unit tests do not assert them, or because killing them teache
 - calls to `puts`, `print`, `p`, `pp`, `warn`, `$stdout.*`, `$stderr.*`, `Kernel#printf`
 - calls on a receiver named `logger`, `@logger`, `Rails.logger`, `ActiveSupport::Logger`
 - `require`, `require_relative`, `load`, `autoload`
+- Sorbet `sig` calls with a block: the block is type-level, evaluated once when the class is
+  defined, and no test can observe a change to it; only a malformed one raises at load
 - `attr_accessor`, `attr_reader`, `attr_writer`, `include`, `extend`, `prepend`, `private`,
   `protected`, `public`, `module_function`, `alias_method`, `using`
 - assignment to an all-uppercase constant (`MAX_RETRIES = 3`)

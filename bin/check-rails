@@ -46,4 +46,5 @@ run() {
 }
 
 run "rails e2e (sqlite3)" ruby -Ilib -Itest test/e2e/rails_test.rb
+run "sorbet+packwerk e2e" ruby -Ilib -Itest test/e2e/packs_test.rb
 run "mysql e2e" ruby -Ilib -Itest test/e2e/mysql_test.rb

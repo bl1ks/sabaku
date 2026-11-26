@@ -14,8 +14,21 @@ module Sabaku
     # trailing comma, a block argument, or a multi-line argument list makes an
     # in-place span replacement emit broken Ruby, and a mutation that does not
     # parse is not a mutation.
+    #
+    # Sorbet's runtime helpers and the `T::Struct` declaration DSL are read by
+    # the type layer, not by the program. Their call shape is not a fault site;
+    # their argument values still are.
     module Call
       IDENTIFIER = /\A[A-Za-z_][A-Za-z0-9_]*[?!]?\z/.freeze
+
+      # `T.let`, `T.must`, `T.cast`, `T.nilable`, `T::Configuration...`: every
+      # Sorbet runtime call sits under the root `T` constant.
+      SORBET_NAMESPACE = "T"
+      # `prop` and `const` declare a `T::Struct` field. Dropping an argument
+      # changes the field list, which the class cannot re-evaluate, or leaves
+      # a declaration that no test can observe; the default value beside them
+      # is still a real site.
+      SORBET_DECLARATIONS = %i[prop const].freeze
 
       # Ruby keywords that can never stand as a naked message. `x.class` is the
       # common one in real code.
@@ -51,7 +64,21 @@ module Sabaku
       # `a&.b` rewrites into a different control flow when the receiver is
       # dropped, and a naked `b` would lose the safe navigation entirely.
       def self.safe?(node)
-        node.call_operator_loc.nil? || node.call_operator_loc.slice == "."
+        return false unless node.call_operator_loc.nil? || node.call_operator_loc.slice == "."
+        return false if sorbet_declaration?(node) || sorbet_type_receiver?(node.receiver)
+
+        true
+      end
+
+      def self.sorbet_declaration?(node)
+        node.receiver.nil? && SORBET_DECLARATIONS.include?(node.name)
+      end
+
+      def self.sorbet_type_receiver?(receiver)
+        return false if receiver.nil?
+
+        slice = receiver.slice
+        slice == SORBET_NAMESPACE || slice.start_with?("#{SORBET_NAMESPACE}::")
       end
 
       def self.receiver_removal(node, source, original)
@@ -169,7 +196,8 @@ module Sabaku
         node.block.is_a?(Prism::BlockArgumentNode)
       end
 
-      private_class_method :safe?, :receiver_removal, :naked_selector, :argument_removals,
+      private_class_method :safe?, :sorbet_declaration?, :sorbet_type_receiver?,
+                           :receiver_removal, :naked_selector, :argument_removals,
                            :argument_propagation, :simple?, :rebuild, :block_pass?
     end
   end

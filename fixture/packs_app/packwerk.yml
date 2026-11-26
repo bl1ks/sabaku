@@ -1,0 +1,2 @@
+# Packwerk's defaults; `package.yml` in the root and in packs/pricing define the
+# packages. This file is here because packwerk validate expects it.
