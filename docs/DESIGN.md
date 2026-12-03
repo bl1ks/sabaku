@@ -374,15 +374,19 @@ not in the fingerprint: it cannot change a status, so it must not split the cach
 Suppressed because unit tests do not assert them, or because killing them teaches nothing:
 
 - calls to `puts`, `print`, `p`, `pp`, `warn`, `$stdout.*`, `$stderr.*`, `Kernel#printf`
-- calls on a receiver named `logger`, `@logger`, `Rails.logger`, `ActiveSupport::Logger`
+- calls on a receiver named `logger`, `@logger`, `self.logger`, `Rails.logger`,
+  `::Rails.logger`, `ActiveSupport::Logger`
 - `require`, `require_relative`, `load`, `autoload`
 - Sorbet `sig` blocks after `extend T::Sig` in the same lexical scope: only declarations with
   this evidence are arid, since another DSL can use `sig` to run ordinary application code
 - `attr_accessor`, `attr_reader`, `attr_writer`, `include`, `extend`, `prepend`, `private`,
-  `protected`, `public`, `module_function`, `alias_method`, `using`
+  `protected`, `public`, `module_function`, `alias_method`, `using`. A visibility call that
+  wraps a definition (`private def m`) is not a call site, and the definition it wraps is
+  measured on its own
 - assignment to an all-uppercase constant (`MAX_RETRIES = 3`)
 - `def initialize` bodies that only assign ivars, and `def to_s`, `inspect`, `hash`, `==`, `eql?`,
-  `<=>`, `method_missing`, `respond_to_missing?` bodies
+  `<=>`, `method_missing`, `respond_to_missing?` bodies. A default in the signature keeps the def
+  live: the default is evaluated at call time and a test reads it through an accessor
 - string and symbol literals that are arguments of a suppressed call (a log message is not a fault
   site)
 - `__FILE__`, `__dir__`, `__method__`, `freeze`, `.frozen?`, `# frozen_string_literal: true`

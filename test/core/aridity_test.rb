@@ -45,6 +45,8 @@ class AridityTest < Minitest::Test
       logger.info "hi"
       @logger.warn "hi"
       Rails.logger.info "hi"
+      ::Rails.logger.info "hi"
+      self.logger.info "hi"
       ActiveSupport::Logger.new($stdout).info "hi"
     RUBY
     built = source(text)
@@ -157,6 +159,12 @@ class AridityTest < Minitest::Test
 
     assert @aridity.arid?(definition, [built.ast, built.ast.statements])
     assert @aridity.arid?(body, [built.ast, built.ast.statements, definition])
+  end
+
+  def test_initialize_with_a_default_is_not_arid
+    built = source("def initialize(kind = \"standard\")\n  @kind = kind\nend\n")
+
+    refute arid?(built, Prism::DefNode, name: :initialize)
   end
 
   def test_initialize_with_other_work_is_not_arid

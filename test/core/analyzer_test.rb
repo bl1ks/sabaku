@@ -38,6 +38,35 @@ class AnalyzerTest < Minitest::Test
                  analyze(after, per_line: 99).map(&:id).sort
   end
 
+  # `private def m` is ordinary modern Ruby. The visibility call is arid, but
+  # aridity used to prune its whole subtree, so the method body lost every
+  # mutant it had.
+  def test_a_visibility_call_does_not_swallow_the_method_it_wraps
+    wrapped = source(<<~RUBY)
+      class Widget
+        private def total(a, b)
+          a + b
+        end
+      end
+    RUBY
+    separate = source(<<~RUBY)
+      class Widget
+        private
+
+        def total(a, b)
+          a + b
+        end
+      end
+    RUBY
+
+    ids = lambda do |built|
+      analyze(built, per_line: 99).reject { |mutant| mutant.operator == :return }.map(&:id).sort
+    end
+
+    refute_empty analyze(wrapped, per_line: 99).select { |m| m.operator == :aor }
+    assert_equal ids.call(wrapped), ids.call(separate)
+  end
+
   def test_reopening_a_class_and_redefining_a_method_keeps_ids_distinct
     built = source("class A\n  def value(a, b)\n    a + b\n  end\nend\n\n" \
                    "class A\n  def value(a, b)\n    a + b\n  end\nend\n")

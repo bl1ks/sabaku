@@ -80,6 +80,10 @@ written from the claim, not from the bug.
 | `ci` | 1.1s | 35 | exit codes 0/1, threshold at the printed score, `--diff` inside its allowlist, `--fail-fast` skips the rest |
 | `scale` | 56.7s | 18 | 1980 generated lines, 840 mutants, default 2.9s against a 51s oracle (17.5x), 15 sampled verdicts identical, `--jobs=4` 3.8x |
 
+That table records the first full run. Re-measured 2026-12-03, after the engine
+started mutating a default in a method signature: `grading` 159 mutants, 151
+killed, 3 uncovered, score 96.8%, the same five survivors.
+
 ## Rules for changing a case
 
 The criteria above were written before any case existed and before the engine was run against
@@ -99,3 +103,4 @@ them.
 | 2026-11-20 | `stateful` | narrowed | The claim said a `not_infected` decision is never wrong. That is not observable from outside, and on a suite that leaks state a survivor may be optimistic by design. The claim now says what an external check can falsify: reproducibility, and no invented kill. |
 | 2026-11-20 | oracle | clarified | `--per-line=all` applies to the correctness cases; `scale` uses the default `--per-line=1` because it measures the path a user gets by default. |
 | 2026-11-20 | `ci`, `determinism`, `stateful`, `hostile` | tightened | Budgets were 120-180s against runs of 1-4s, which catches an infinite loop but not a twenty-fold blowup. Now 45-60s. |
+| 2026-12-03 | `grading` | tightened | The engine now mutates a default in a signature, so `Employee`'s own defaults became fault sites the fixture suite never asserted. The suite asserts them; the five planted survivors and the claim are unchanged. |

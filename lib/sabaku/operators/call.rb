@@ -52,6 +52,9 @@ module Sabaku
 
         arguments = node.arguments ? node.arguments.arguments : []
         return [] if arguments.any?(Prism::MissingNode)
+        # `private def m` is a declaration, not a call site: the call shape carries
+        # no fault, and the definition it wraps is measured on its own.
+        return [] if arguments.any?(Prism::DefNode)
 
         original = source.slice(node)
         mutations = []

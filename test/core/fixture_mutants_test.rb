@@ -43,7 +43,7 @@ class FixtureMutantsTest < Minitest::Test
     built = inventory
     mutants = mutants_for_fixture(built, operators: Sabaku::Operator::Registry.defaults, per_line: 1)
 
-    assert_includes 6..15, mutants.size
+    assert_includes 6..20, mutants.size
     assert_equal mutants.size, mutants.map(&:line).uniq.size
     assert_mutants_parse(built, mutants)
   end
@@ -88,6 +88,9 @@ class FixtureMutantsTest < Minitest::Test
 
     refute_empty arid_lines
     assert_empty(mutants.map(&:line).uniq & arid_lines)
-    refute_includes mutants.map(&:line), initialize_line
+    # This initialize takes a default (`reserved = 0`), so its signature is a
+    # fault site: a test reads the value the default produced. Only an
+    # initialize with no default keeps the whole def arid.
+    assert_includes mutants.map(&:line), initialize_line
   end
 end

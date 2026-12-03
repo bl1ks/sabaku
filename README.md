@@ -256,13 +256,17 @@ behaviour, so the mutant would always survive and teach nothing.
 Suppressed because a unit test asserting them is not testing behaviour:
 
 - `puts`, `print`, `p`, `pp`, `warn`, `printf`, `$stdout.*`, `$stderr.*`
-- calls on `logger`, `@logger`, `Rails.logger`, `ActiveSupport::Logger`
+- calls on `logger`, `@logger`, `self.logger`, `Rails.logger`, `::Rails.logger`,
+  `ActiveSupport::Logger`
 - `require`, `require_relative`, `load`, `autoload`
 - Sorbet `sig` blocks: sorbet-runtime reads them when the class is defined, so a test can only
   see the error a broken one raises, never the change it describes
-- `attr_*`, `include`, `extend`, `prepend`, visibility methods, `alias_method`
+- `attr_*`, `include`, `extend`, `prepend`, visibility methods, `alias_method`. A visibility call
+  that wraps a definition (`private def m`) is not a call site, but the method it wraps is
+  measured
 - writes to an all-uppercase constant
-- `initialize` bodies that only assign ivars, and `to_s` / `inspect` / `hash` / `==` / `eql?` /
+- `initialize` bodies that only assign ivars (a default in the signature keeps the method live,
+  because a test reads the value the default produced), and `to_s` / `inspect` / `hash` / `==` / `eql?` /
   `<=>` / `method_missing` / `respond_to_missing?`
 - string and symbol literals passed to a suppressed call (a log message is not a fault site)
 - `__FILE__`, `__dir__`, `__method__`, `freeze`, `frozen?`

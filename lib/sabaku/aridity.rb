@@ -34,7 +34,10 @@ module Sabaku
       Prism::ConstantPathAndWriteNode,
       Prism::ConstantPathOperatorWriteNode
     ].freeze
-    LOGGER_RECEIVER = /\A(?:@?logger|Rails\.logger)(?:\.|\z)/.freeze
+    # `::Rails.logger` is the same constant as `Rails.logger`, and `self.logger`
+    # is the same receiver a reader names. Both are the log call the rule exists
+    # to skip; the leading `::` is what a top-level constant path carries.
+    LOGGER_RECEIVER = /\A(?:::)?(?:@?logger|self\.logger|Rails\.logger)(?:\.|\z)/.freeze
     UPPERCASE_CONSTANT = /\A[A-Z][A-Z0-9_]*\z/.freeze
 
     def arid?(node, ancestors = [])
@@ -118,7 +121,23 @@ module Sabaku
     end
 
     def declaration_call?(node)
-      node.receiver.nil? && DECLARATION_METHODS.include?(node.name)
+      return false unless node.receiver.nil? && DECLARATION_METHODS.include?(node.name)
+
+      # `private def m` and `module_function def m` are declarations that wrap a
+      # definition. The call itself carries no mutant, but the method it wraps is
+      # ordinary code; aridity would otherwise prune the whole def with it.
+      !wraps_definition?(node)
+    end
+
+    def wraps_definition?(node)
+      arguments = node.arguments ? node.arguments.arguments : []
+      [*arguments, node.block].compact.any? { |child| definition_inside?(child) }
+    end
+
+    def definition_inside?(node)
+      return true if node.is_a?(Prism::DefNode)
+
+      node.compact_child_nodes.any? { |child| definition_inside?(child) }
     end
 
     def logger_call?(node)
@@ -161,7 +180,20 @@ module Sabaku
     def suppressed_definition?(node)
       return true if SUPPRESSED_DEF_METHODS.include?(node.name)
 
-      node.name == :initialize && ivar_only_body?(node.body)
+      node.name == :initialize && ivar_only_body?(node.body) && !default_value_in_signature?(node)
+    end
+
+    # A default is evaluated at call time, and a test reads the result through an
+    # accessor: `Ticket.new.kind` sees the string the default produced. Suppressing
+    # the whole def for its ivar-only body would hide that fault site.
+    def default_value_in_signature?(node)
+      parameters = node.parameters
+      return false if parameters.nil?
+
+      [*parameters.requireds, *parameters.optionals, *parameters.keywords].compact.any? do |parameter|
+        parameter.is_a?(Prism::OptionalParameterNode) ||
+          parameter.is_a?(Prism::OptionalKeywordParameterNode)
+      end
     end
 
     def ivar_only_body?(body)
