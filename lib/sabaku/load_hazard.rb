@@ -41,8 +41,12 @@ module Sabaku
       case node
       when Prism::ProgramNode
         node.statements ? walk(node.statements) : false
-      when Prism::DefNode, Prism::SingletonClassNode
+      when Prism::DefNode
         false
+      # A `class << self` body runs when the file loads, exactly like a class
+      # body; only the `def` bodies inside it are deferred.
+      when Prism::SingletonClassNode
+        node.body ? walk(node.body) : false
       when Prism::ClassNode
         return true if builder?(node.superclass)
 

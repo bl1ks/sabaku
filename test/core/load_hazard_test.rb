@@ -34,6 +34,30 @@ class LoadHazardTest < Minitest::Test
     assert sensitive?("class Plugin\n  Registry.add(:plugin)\nend\n")
   end
 
+  def test_a_registration_in_a_singleton_class_body_is_a_hazard
+    assert sensitive?(<<~RUBY)
+      class Plugin
+        class << self
+          Registry.add(:plugin)
+        end
+      end
+    RUBY
+  end
+
+  def test_a_singleton_class_of_definitions_is_not_a_hazard
+    refute sensitive?(<<~RUBY)
+      class Plugin
+        class << self
+          attr_reader :name
+
+          def name
+            "plugin"
+          end
+        end
+      end
+    RUBY
+  end
+
   def test_a_top_level_call_is_a_hazard
     assert sensitive?("require_relative \"boot\"\nRegistry.add(:plugin)\n")
   end
