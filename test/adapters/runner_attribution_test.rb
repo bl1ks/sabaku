@@ -22,7 +22,7 @@ class RunnerAttributionTest < Minitest::Test
   end
 
   def run_campaign(fixture, test_id:, path:, line:, original:, replacement:, operator:, node_kind:,
-                   map_lines:)
+                   map_lines:, timeout: 5.0)
     in_project(fixture, glob: "test/*_case.rb") do |root|
       mutants = [
         build_mutant(root: root, path: path, line: line, original: original,
@@ -30,7 +30,7 @@ class RunnerAttributionTest < Minitest::Test
       ]
       map = Sabaku::CoverageMap.empty
       map.record(test_id, { path => map_lines })
-      config = config_for(paths: ["lib"], isolation: :fork,
+      config = config_for(paths: ["lib"], isolation: :fork, timeout: timeout,
                           output: File.join(@tmpdir, "report.json"))
       adapter = Sabaku::Adapters::MinitestAdapter.new
       Sabaku::Runner.new(config, analyzer: nil, adapter: adapter, coverage_map: map).call(mutants)
@@ -50,6 +50,20 @@ class RunnerAttributionTest < Minitest::Test
 
     assert_equal :killed, result.status, result.message
     assert_equal "HostileTest#test_value", result.failed_test
+  end
+
+  # The first-load child pays for the suite's boot, and that cost belongs to the
+  # surface rather than to the mutant. Measured against a bare fork the boot was
+  # free, so a slow suite turned every retried mutant into a timeout.
+  def test_a_slow_suite_boot_is_not_charged_to_the_first_load_child
+    result = run_campaign(
+      "slow_boot_reload_minitest", test_id: "HostileTest#test_value",
+      path: "lib/hostile.rb", line: 10,
+      original: "42", replacement: "43", operator: :lcr, node_kind: "IntegerNode",
+      map_lines: (1..12).to_a, timeout: 0.4
+    ).first
+
+    assert_equal :killed, result.status, result.message
   end
 
   # The first-load surface reports a survival as readily as a kill: the retry is

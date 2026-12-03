@@ -796,7 +796,12 @@ module Sabaku
     def first_load_grace
       return @first_load_grace if defined?(@first_load_grace)
 
-      control = Control.new(key: :first_load_boot, index: -1, ids: [], reload: false)
+      # A first-load child boots the suite in a fresh process, so the cost to
+      # measure is a process's boot, not a fork's near-zero one. The control is
+      # routed by `first_load`; without it the surface was measured against a
+      # bare fork child and every retried mutant was charged the whole boot.
+      control = Control.new(key: :first_load_boot, index: -1, ids: [], reload: false,
+                            first_load: true)
       verdict = run_controls([control]).fetch(:first_load_boot)
       if verdict && verdict[:ok]
         @first_load_grace = verdict[:duration].to_f
