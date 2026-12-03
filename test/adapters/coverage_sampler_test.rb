@@ -38,6 +38,37 @@ class CoverageSamplerTest < Minitest::Test
     assert_raises(Errno::ESRCH) { Process.kill(0, pid) }
   end
 
+  # `--require` is documented as applied after Coverage.start and before the
+  # tests, and that seam is the only way to load a file the suite's own loader
+  # cannot reach. Only the process-isolation child read it.
+  def test_a_configured_require_is_applied_before_the_suite_loads
+    Dir.mktmpdir("sabaku-require") do |root|
+      FileUtils.mkdir_p(File.join(root, "lib"))
+      FileUtils.mkdir_p(File.join(root, "test"))
+      File.write(File.join(root, "boot_seam.rb"), "BOOTED_SEAM = :loaded\n")
+      File.write(File.join(root, "lib", "seam.rb"), "def seam_value\n  BOOTED_SEAM\nend\n")
+      File.write(File.join(root, "test", "seam_test.rb"), <<~RUBY)
+        require "minitest/autorun"
+        require "seam"
+
+        class SeamTest < Minitest::Test
+          def test_value
+            assert_equal :loaded, seam_value
+          end
+        end
+      RUBY
+
+      Dir.chdir(root) do
+        config = config_for(requires: [File.join(root, "boot_seam.rb")])
+        source = Sabaku::Source.new("lib/seam.rb", File.read("lib/seam.rb"))
+        adapter = Sabaku::Adapters::MinitestAdapter.new
+        map = Sabaku::Adapters::CoverageSampler.new(config, adapter, [source]).call
+
+        assert_includes map.tests_for("lib/seam.rb", 2), "SeamTest#test_value"
+      end
+    end
+  end
+
   def test_shipping_test_covers_shipping_lines_and_not_unrelated_ones
     in_project("minitest_calc") do
       source = Sabaku::Source.new("lib/pricing.rb", File.read("lib/pricing.rb"))

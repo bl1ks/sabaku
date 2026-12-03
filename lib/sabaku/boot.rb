@@ -22,11 +22,14 @@ module Sabaku
       config
     end
 
+    # The setup file's require_paths and the CLI's `--require` are the same
+    # seam: both load a file after Coverage.start and before the suite, in the
+    # parent and therefore in every fork child. Only the process-isolation child
+    # applied `--require` on its own, so the default surface ignored the flag.
     def require_paths(config)
-      setup = setup_for(config)
-      return config unless setup
-
-      setup.require_paths.each { |path| require_one(path) }
+      setup_for(config)&.require_paths&.each { |path| require_one(path) }
+      requires = config.respond_to?(:requires) ? Array(config.requires) : []
+      requires.each { |path| require_one(path, label: "--require") }
       config
     end
 
@@ -37,13 +40,13 @@ module Sabaku
 
     # Relative paths are taken from the project root, which is where the CLI
     # runs, but a library caller can hand in an absolute one.
-    def require_one(path)
+    def require_one(path, label: "require_path")
       expanded = File.expand_path(path)
       require(File.exist?(expanded) ? expanded : path)
     rescue BootError
       raise
     rescue StandardError, ScriptError => e
-      raise BootError, "require_path #{path.inspect} failed: #{e.class}: #{e.message}"
+      raise BootError, "#{label} #{path.inspect} failed: #{e.class}: #{e.message}"
     end
 
     def setup_for(config)
