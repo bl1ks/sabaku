@@ -326,9 +326,18 @@ module Sabaku
                   else
                     data
                   end
-          result[file] = lines if lines
+          result[coverage_path(file)] = lines if lines
         end
         result
+      end
+
+      # Ruby keys coverage by the string a file was loaded with: an absolute path
+      # for `require`, the literal argument for `load "lib/x.rb"`. Targets are
+      # absolute, so a relatively loaded file would match nothing and every hit on
+      # it would be dropped, reporting its lines as covered by no test.
+      def coverage_path(file)
+        root = (@adapter.respond_to?(:root) && @adapter.root) || Dir.pwd
+        File.expand_path(file, root)
       end
 
       # A target that was loaded before Coverage.start has no counters at all

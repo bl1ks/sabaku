@@ -111,6 +111,36 @@ class CoverageSamplerTest < Minitest::Test
     end
   end
 
+  # Ruby keys coverage by the string the file was loaded with, so a suite that
+  # does `load "lib/pricing.rb"` reports that literal path while the sampler keys
+  # targets by absolute path. Every hit was dropped and the report said no test
+  # covered the line.
+  def test_a_file_loaded_by_a_relative_path_still_records_its_hits
+    Dir.mktmpdir("sabaku-relative-load") do |root|
+      FileUtils.mkdir_p(File.join(root, "lib"))
+      FileUtils.mkdir_p(File.join(root, "test"))
+      File.write(File.join(root, "lib", "pricing.rb"), "def price\n  40 + 2\nend\n")
+      File.write(File.join(root, "test", "pricing_test.rb"), <<~RUBY)
+        require "minitest/autorun"
+        load "lib/pricing.rb"
+
+        class RelativeLoadTest < Minitest::Test
+          def test_price
+            assert_equal 42, price
+          end
+        end
+      RUBY
+
+      Dir.chdir(root) do
+        source = Sabaku::Source.new("lib/pricing.rb", File.read("lib/pricing.rb"))
+        adapter = Sabaku::Adapters::MinitestAdapter.new
+        map = Sabaku::Adapters::CoverageSampler.new(config_for, adapter, [source]).call
+
+        assert_includes map.tests_for("lib/pricing.rb", 2), "RelativeLoadTest#test_price"
+      end
+    end
+  end
+
   def test_shipping_test_covers_shipping_lines_and_not_unrelated_ones
     in_project("minitest_calc") do
       source = Sabaku::Source.new("lib/pricing.rb", File.read("lib/pricing.rb"))
