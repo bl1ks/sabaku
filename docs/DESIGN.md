@@ -286,6 +286,13 @@ reported separately and never enter the denominator.
    the configured timeout) leaves its mutant `:unknown`, which runs normally. The sampler
    terminates and reaps an unfinished probe child when it times out or unwinds.
 
+   A probe group is one fork, and the groups are independent, so the sampler keeps up to `jobs`
+   of them in flight. The parent learns a probe is over from a pipe that closes when the child
+   exits, not from polling the process table, and the answers are merged in group order.
+   Concurrency therefore changes only how long the pass takes. The same groups run, they return
+   the same verdicts, and they merge in the same order at every width. With `jobs` at its
+   default of 1 the pass is the serial one described above.
+
 One line kind has no per-test owner. Ruby marks an endless method's line (`def m = expr`) when the
 class body runs and never increments it on a call, so the delta after a test is zero even though
 every call executed it. `TestSelection#unattributable?` recognises that line, and the runner runs

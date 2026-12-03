@@ -30,9 +30,9 @@ class CoverageSamplerTest < Minitest::Test
     end
     sampler = sampler_class.new(config_for(timeout: 0.05), nil, [])
 
-    result = sampler.send(:collect_weak_in_child, nil, [], [])
+    result = sampler.send(:run_probe_pool, [[probe_source, [], []]]).first
 
-    assert_equal [nil, nil, "weak probe exceeded 0.05s deadline"], result
+    assert_equal ["lib/probe.rb", nil, nil, "weak probe exceeded 0.05s deadline"], result.deconstruct
     pid = $?.pid
     assert_equal Signal.list.fetch("KILL"), $?.termsig
     assert_raises(Errno::ESRCH) { Process.kill(0, pid) }
@@ -62,9 +62,9 @@ class CoverageSamplerTest < Minitest::Test
     end
     sampler = sampler_class.new(config_for(timeout: 0.3), nil, [])
 
-    result = sampler.send(:collect_weak_in_child, nil, [], [])
+    result = sampler.send(:run_probe_pool, [[probe_source, [], []]]).first
 
-    assert_equal [nil, nil, "weak probe exceeded 0.3s deadline"], result
+    assert_equal ["lib/probe.rb", nil, nil, "weak probe exceeded 0.3s deadline"], result.deconstruct
     grandchild = Integer(File.read(pid_file))
     state = process_state(grandchild)
     # A killed process is a zombie until something reaps it; when the container's
@@ -378,6 +378,31 @@ class CoverageSamplerTest < Minitest::Test
     end
   end
 
+  # The job width decides how many probe children exist, not what they observe.
+  def test_parallel_probes_decide_a_mutant_the_same_way_serial_probes_do
+    in_project("minitest_calc") do
+      source = Sabaku::Source.new("lib/pricing.rb", File.read("lib/pricing.rb"))
+      mutants = Sabaku::Analyzer.new([source], config_for).mutants
+      decisions = lambda do |jobs|
+        config = config_for(jobs: jobs)
+        sampler = Sabaku::Adapters::CoverageSampler.new(
+          config, Sabaku::Adapters::MinitestAdapter.new, [source], mutants: mutants
+        )
+        map = sampler.call
+        assert_empty sampler.probe_failures
+        weak = sampler.weak_report
+        mutants.to_h do |mutant|
+          selected = map.tests_for_span(mutant.path, mutant.line, source.line_of(mutant.end_offset - 1))
+          [mutant.id, weak ? weak.decision(mutant, selected) : :unknown]
+        end
+      end
+
+      serial = decisions.call(1)
+      refute(serial.values.all?(:unknown), "the fixture must exercise the probe pass")
+      assert_equal serial, decisions.call(4)
+    end
+  end
+
   # The weak pass is only worth its cost for tests that can see a probe. A test
   # that never reaches a weak-eligible expression must not be run again: the
   # campaign already paid for the whole suite once. The expectation comes from
@@ -482,6 +507,10 @@ class CoverageSamplerTest < Minitest::Test
   end
 
   private
+
+  def probe_source
+    Sabaku::Source.new("lib/probe.rb", "def probe\n  1\nend\n")
+  end
 
   def run_sampled_mutants(config, adapter, sampler, map, mutants)
     previous = ENV["SABAKU_NO_CACHE"]

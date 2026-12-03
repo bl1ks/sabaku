@@ -24,6 +24,13 @@ module Sabaku
     #     repo-relative path so `CoverageMap#tests_for(mutant.path, ...)` lines
     #     up with `Mutant#path`.
     class CoverageSampler
+      # One probe child and the pipe whose EOF marks its exit.
+      ProbeJob = Struct.new(:index, :cohort, :pid, :reader, :result, :deadline, keyword_init: true)
+
+      # What one cohort's child reported. `evaluations` and `infections` are nil
+      # when the cohort was skipped or its child failed; `failure` names why.
+      ProbeOutcome = Data.define(:rel_path, :evaluations, :infections, :failure)
+
       # What the probe pass learned, or nil when probes were off or none could run.
       attr_reader :weak_report, :probe_failures
 
@@ -106,15 +113,17 @@ module Sabaku
         hooks = Boot.setup_for(@config)&.hooks
         return nil if hooks && %i[before_fork child_start before_test_run].any? { |event| !hooks.fetch(event).empty? }
 
+        cohorts = weak_cohorts(map).map { |(source, ids), mutants| [source, ids, mutants] }
+        return nil if cohorts.empty?
+
         seen = {}
         infected = {}
-        weak_cohorts(map).each do |(source, ids), mutants|
-          evaluations, infections, failure = collect_weak_in_child(source, mutants, ids)
-          @probe_failures << "#{source.rel_path}: #{failure}" if failure
-          next unless evaluations
+        run_probe_pool(cohorts).each do |outcome|
+          @probe_failures << "#{outcome.rel_path}: #{outcome.failure}" if outcome.failure
+          next unless outcome.evaluations
 
-          seen.merge!(evaluations)
-          infected.merge!(infections)
+          seen.merge!(outcome.evaluations)
+          infected.merge!(outcome.infections)
         end
         Weak::Report.new(seen: seen, infected: infected) unless seen.empty?
       end
@@ -141,49 +150,134 @@ module Sabaku
         Thread.list.any? { |thread| thread != Thread.current && thread.alive? }
       end
 
-      def collect_weak_in_child(source, mutants, ids)
-        Tempfile.create("sabaku-weak") do |result|
-          # Other Ruby threads do not survive fork. A test that waits for one
-          # can block in the child even if it passed baseline in the parent.
-          return [] if other_live_threads?
+      # -> Array[ProbeOutcome] in cohort order.
+      def run_probe_pool(cohorts)
+        results = Array.new(cohorts.size)
+        queue = cohorts.each_with_index.map { |cohort, index| [cohort, index] }
+        active = []
 
-          pid = Process.fork do
-            lead_own_group
-            written = false
-            begin
-              Marshal.dump(run_probes(source, mutants, ids), result)
-              result.flush
-              written = true
-            ensure
-              exit!(written ? 0 : 1)
+        loop do
+          while active.size < probe_jobs && !queue.empty?
+            cohort, index = queue.shift
+            started = start_probe(cohort, index)
+            if started.is_a?(ProbeJob)
+              active << started
+            else
+              results[index] = started
             end
           end
-          status = wait_for_probe(pid)
-          return [nil, nil, "weak probe exceeded #{@config.timeout}s deadline"] unless status
+          break if active.empty?
 
-          pid = nil
-          return [nil, nil, "weak probe child failed (#{status})"] unless status.success?
+          now = clock
+          wait = active.map { |job| job.deadline - now }.min
+          wait = 0.0 if wait.nil? || wait.negative?
+          ready = IO.select(active.map(&:reader), nil, nil, wait)
 
-          result.rewind
-          Marshal.load(result, freeze: true)
-        ensure
-          stop_probe(pid) if pid
+          finished = []
+          if ready
+            ready.first.each do |reader|
+              job = active.find { |candidate| candidate.reader.equal?(reader) }
+              finished << job if job
+            end
+          end
+          now = clock
+          expired = (active - finished).select { |job| now >= job.deadline }
+          (finished + expired).each do |job|
+            results[job.index] = finish_probe(job, timed_out: expired.include?(job))
+          end
+          active -= (finished + expired)
         end
-      rescue StandardError, NotImplementedError => e
-        [nil, nil, "weak probe child (#{e.class}: #{e.message})"]
+        results
+      ensure
+        active.each { |job| abandon_probe(job) }
       end
 
-      def wait_for_probe(pid)
-        deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + @config.timeout
-        loop do
-          finished = Process.wait2(pid, Process::WNOHANG)
-          return finished.last if finished
+      def probe_jobs
+        jobs = @config.respond_to?(:jobs) ? @config.jobs.to_i : 1
+        jobs.positive? ? jobs : 1
+      end
 
-          remaining = deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC)
-          return nil if remaining <= 0
+      def clock
+        Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      end
 
-          sleep([remaining, 0.01].min)
+      # -> ProbeJob, or an outcome with no evidence. Other Ruby threads do not
+      # survive fork, and a test that waits for one can block in the child even
+      # if it passed baseline in the parent.
+      def start_probe(cohort, index)
+        source, ids, mutants = cohort
+        rel_path = source.rel_path
+        return no_evidence(rel_path, nil) if other_live_threads?
+
+        result = reader = writer = nil
+        result = Tempfile.new("sabaku-weak")
+        reader, writer = IO.pipe
+        started = clock
+        pid = Process.fork do
+          reader.close
+          lead_own_group
+          written = false
+          begin
+            Marshal.dump(run_probes(source, mutants, ids), result)
+            result.flush
+            written = true
+          ensure
+            exit!(written ? 0 : 1)
+          end
         end
+        writer.close
+        ProbeJob.new(index: index, cohort: cohort, pid: pid, reader: reader,
+                     result: result, deadline: started + @config.timeout)
+      rescue StandardError, NotImplementedError => e
+        close_probe_files(result, reader, writer)
+        no_evidence(rel_path, "weak probe child (#{e.class}: #{e.message})")
+      end
+
+      def finish_probe(job, timed_out:)
+        rel_path = job.cohort.first.rel_path
+        if timed_out
+          kill_probe(job.pid)
+          Process.waitpid(job.pid)
+          return no_evidence(rel_path, "weak probe exceeded #{@config.timeout}s deadline")
+        end
+
+        _pid, status = Process.waitpid2(job.pid)
+        return no_evidence(rel_path, "weak probe child failed (#{status})") unless status.success?
+
+        job.result.rewind
+        evaluations, infections, failure = Marshal.load(job.result, freeze: true)
+        ProbeOutcome.new(rel_path: rel_path, evaluations: evaluations,
+                         infections: infections, failure: failure)
+      rescue StandardError, NotImplementedError => e
+        no_evidence(rel_path, "weak probe child (#{e.class}: #{e.message})")
+      ensure
+        close_probe_files(job.result, job.reader, nil)
+      end
+
+      def no_evidence(rel_path, failure)
+        ProbeOutcome.new(rel_path: rel_path, evaluations: nil, infections: nil, failure: failure)
+      end
+
+      def abandon_probe(job)
+        stop_probe(job.pid)
+      rescue StandardError
+        nil
+      ensure
+        close_probe_files(job.result, job.reader, nil)
+      end
+
+      def close_probe_files(result, reader, writer)
+        [reader, writer].each do |io|
+          next if io.nil?
+          io.close unless io.closed?
+        rescue IOError
+          nil
+        end
+        return if result.nil?
+
+        result.close!
+      rescue StandardError
+        nil
       end
 
       # A probe runs the suite's own test, and a test may start processes. The

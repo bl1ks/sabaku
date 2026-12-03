@@ -80,7 +80,7 @@ tier has no test at all: the suite only exercises the ten-item tier.
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `--jobs=N` | `1` | mutants in flight at once |
+| `--jobs=N` | `1` | mutants in flight at once; also the number of weak-probe children |
 | `--timeout=SEC` | `5` | per-mutant deadline |
 | `--operators=aor,ror,...` | all | restrict mutation operators |
 | `--per-line=N\|all` | `1` | mutants kept per line; `all` keeps every candidate |
@@ -121,7 +121,12 @@ has loaded, which reaches boot-time code only when the file can be evaluated aga
 
 Weak probes run only in fork isolation. When the parent already has a background Ruby thread,
 the setup file defines `before_fork`, `child_start`, or `before_test_run`, or a probe group
-fails, that group's mutants go through the normal run against the mutated code.
+fails, that group's mutants go through the normal run against the mutated code. A probe group is
+an independent fork, so up to `--jobs` of them are in flight at once; the answers are merged in
+group order, so the decisions are the same at any width. With the default `--jobs=1` the pass is
+serial. Small groups used to make the pass cost more wall than the mutants it decided, because it
+ran one group at a time and slept in 10ms steps for each child. It now wakes on the child's exit
+and runs `--jobs` groups at once, so the pass costs roughly its own work divided by `--jobs`.
 
 ### Local runs for decisions
 

@@ -124,3 +124,4 @@ mutant run --integration minitest --selection context_map --selection-path cover
 - sabaku は初回ロードでも測れない mutant を skipped として score の分母から外す (既定 29 件、全深さ 185 件、0.5%)。mutant は全件を測れているので、score の比較は sabaku に有利な側にこの未測定を残している。
 - sabaku は被覆のない行の mutant を uncovered として実行しない (全深さで 5,944 件、16.5%)。mutant は被覆に関係なく全 mutation を回す。この分だけ作業の内訳が違う。
 - 対象は ActiveSupport 1 つである。他の大規模プロジェクトで同じ比率になるとは限らない。
+- 数値は 2026-11-18 時点のコードで取った。coverage 収集の 76 秒には weak probe の直列実行も含まれ、その内訳は分けていない。2026-12 に probe の待ちを 10ms のポーリングから子の終了通知に変え、`--jobs` 幅で並列に走らせたので、同じコマンドを今回流すと coverage の固定費は小さい側に動く。
