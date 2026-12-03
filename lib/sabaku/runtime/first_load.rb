@@ -158,19 +158,18 @@ module Sabaku
       end
 
       module KernelHook
-        # Captured before the prepend. Ruby 3.4's `Gem::BUNDLED_GEMS.replace_require`,
-        # which Bundler triggers when it requires a bundled gem, aliases
-        # `Kernel#require` and that alias copies this hook. Its wrapper then calls
-        # the copy with `Kernel` as the receiver, where a `super` from a prepended
-        # module has no next method to call. Calling the captured method works
-        # there and still activates gems.
         BASE_REQUIRE = Kernel.instance_method(:require)
 
         def require(feature)
           loader = FirstLoad.current
           return loader.apply if loader&.mutates?(feature)
 
-          BASE_REQUIRE.bind_call(self, feature)
+          # Keep wrappers installed during boot in the normal dispatch chain.
+          # RubyGems and Zeitwerk alias the prepended hook; when called through
+          # such an alias, super can reenter the wrapper or have no next method.
+          return BASE_REQUIRE.bind_call(self, feature) if __callee__ != :require
+
+          super
         end
 
         def load(path, wrap = false)

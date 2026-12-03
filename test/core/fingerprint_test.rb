@@ -62,6 +62,16 @@ class FingerprintTest < Minitest::Test
                  "the root test helper is not beside the pack's tests but is part of them"
   end
 
+  def test_a_dangling_root_test_symlink_does_not_affect_a_pack_test_digest
+    pack_test = File.join(@dir, "packs", "pricing", "test", "pricing_test.rb")
+    FileUtils.mkdir_p(File.dirname(pack_test))
+    File.write(pack_test, "class PackPricingTest; end\n")
+    before = digest(Sabaku::Config.default, [pack_test])
+    File.symlink("not-generated.rb", File.join(@dir, "test", "stub.rb"))
+
+    assert_equal before, digest(Sabaku::Config.default, [pack_test])
+  end
+
   def test_changing_a_pack_changes_the_digest
     pack = File.join(@dir, "packs", "pricing", "app", "models", "pricing.rb")
     FileUtils.mkdir_p(File.dirname(pack))

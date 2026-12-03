@@ -21,6 +21,9 @@ module Sabaku
     def self.for(config, adapter)
       baseline = config.respond_to?(:baseline) ? config.baseline : true
       parts = [
+        # Older runners could report kills caused by the first-load hook itself.
+        # Invalidate those verdicts without changing the cache storage format.
+        "schema=2",
         "tests=#{test_digest(adapter)}",
         "project=#{project_digest(adapter.root.to_s)}",
         "setup=#{setup_digest(config)}",
@@ -44,6 +47,8 @@ module Sabaku
       files.concat(Dir.glob(File.join(root, "test", "**/*.rb")))
       digest = Digest::SHA256.new
       files.uniq.sort.each do |file|
+        next unless File.file?(file)
+
         digest << file.delete_prefix(prefix) << "\u0000" << Digest::SHA256.file(file).hexdigest
       end
       digest.hexdigest

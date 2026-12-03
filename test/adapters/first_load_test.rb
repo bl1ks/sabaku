@@ -109,6 +109,37 @@ class FirstLoadTest < Minitest::Test
     assert_equal "ok\n", out
   end
 
+  def test_require_runs_a_wrapper_installed_during_boot
+    script = <<~RUBY
+      require "sabaku/runtime/first_load"
+      Sabaku::Runtime::FirstLoad.new(target: File.join(Dir.pwd, "missing.rb"),
+                                     source: "", root: Dir.pwd).install
+      module Kernel
+        alias_method :original_require_for_probe, :require
+
+        def require(feature)
+          if feature == "implicit_namespace"
+            Object.const_set(:ImplicitNamespace, Module.new)
+            true
+          else
+            original_require_for_probe(feature)
+          end
+        end
+        private :require
+      end
+      Object.autoload(:ImplicitNamespace, "implicit_namespace")
+      raise "autoload bypassed the wrapper" unless ImplicitNamespace.is_a?(Module)
+      require "ostruct"
+      raise "ordinary require failed through alias" unless defined?(OpenStruct)
+      puts "ok"
+    RUBY
+    lib = File.expand_path("../../lib", __dir__)
+    out, err, status = Open3.capture3(RbConfig.ruby, "-I", lib, "-e", script)
+
+    assert status.success?, "the require hook bypassed or broke the boot wrapper: #{err}"
+    assert_equal "ok\n", out
+  end
+
   def test_a_file_the_project_never_loads_is_applied_explicitly
     instance = loader
 
