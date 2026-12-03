@@ -86,9 +86,15 @@ module Sabaku
         classes = discover_test_classes(files, registry_before)
         @id_to_pair = {}
         @test_ids = []
+        labels = Hash.new(0)
         classes.each do |klass|
+          base = safe_class_name(klass)
+          # Two describes can carry one description; the second needs its own
+          # label or the later class would overwrite the earlier class's ids.
+          labels[base] += 1
+          label = labels[base] == 1 ? base : "#{base}~#{labels[base]}"
           test_methods_for(klass).each do |method_name|
-            id = "#{safe_class_name(klass)}##{method_name}"
+            id = "#{label}##{method_name}"
             @test_ids << id
             @id_to_pair[id] = [klass, method_name]
           end
@@ -287,12 +293,36 @@ module Sabaku
           .reject { |klass| klass == ::Minitest::Test || klass == spec }
           .reject { |klass| safe_class_name(klass).nil? || test_methods_for(klass).empty? }
           .uniq
-          .sort_by { |klass| safe_class_name(klass).to_s }
+          .sort_by { |klass| class_sort_key(klass) }
       end
 
       # Module#name, not Class#name: generators like Faker::Travel::Airport.name raise.
+      # `describe` builds an anonymous class whose own #name is the description
+      # Minitest prints, and that description is the only identity it has.
       def safe_class_name(klass)
-        Module.instance_method(:name).bind_call(klass)
+        Module.instance_method(:name).bind_call(klass) || described_name(klass)
+      end
+
+      def described_name(klass)
+        name = klass.name
+        name.is_a?(String) && !name.empty? ? name : nil
+      rescue StandardError, NotImplementedError
+        nil
+      end
+
+      # Two describes may share a description, so the name alone does not order
+      # them. The first test method's definition site does, and it is stable.
+      def class_sort_key(klass)
+        [safe_class_name(klass).to_s, first_test_location(klass)]
+      end
+
+      def first_test_location(klass)
+        test_methods_for(klass).filter_map do |method_name|
+          location = klass.instance_method(method_name).source_location
+          "#{location[0]}:#{location[1]}" if location
+        rescue NameError
+          nil
+        end.min.to_s
       end
 
       def defined_in?(klass, method_name, file_set)

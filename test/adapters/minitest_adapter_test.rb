@@ -183,6 +183,21 @@ class MinitestAdapterTest < Minitest::Test
     end
   end
 
+  # `describe` builds an anonymous class whose Module#name is nil and whose own
+  # #name is the description it prints. Rejecting a nil name dropped every spec
+  # test from discovery: a spec suite matched no runnable tests at all.
+  def test_minitest_spec_describe_blocks_are_discovered
+    in_project("spec_minitest", glob: "test/*.rb") do
+      adapter = Sabaku::Adapters::MinitestAdapter.new
+
+      adapter.preload!
+
+      assert_equal ["LegacyTest#test_base", "RateTable#test_0001_returns the base rate"],
+                   adapter.test_ids
+      assert adapter.run(adapter.test_ids).ok, "both tests should run and pass"
+    end
+  end
+
   def test_preload_survives_classes_that_override_name_and_raise
     shadow = Class.new do
       def self.name(*)

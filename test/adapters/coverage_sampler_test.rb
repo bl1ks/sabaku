@@ -78,6 +78,13 @@ class CoverageSamplerTest < Minitest::Test
     rescue Errno::ESRCH, Errno::EPERM
       nil
     end
+    begin
+      # The orphan is reparented to this process when it is PID 1 in the
+      # container; reaping it here keeps the zombie out of later tests.
+      Process.waitpid(grandchild) if grandchild
+    rescue Errno::ECHILD
+      nil
+    end
   end
 
   # `--require` is documented as applied after Coverage.start and before the
