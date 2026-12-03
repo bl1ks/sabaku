@@ -72,7 +72,7 @@ class AridityTest < Minitest::Test
   def test_sorbet_signature_blocks_are_arid
     built = source(<<~RUBY)
       class Pricing
-        extend T::Sig
+        extend ::T::Sig
 
         sig { params(volume: Integer).returns(Symbol) }
         def tier(volume)
@@ -92,6 +92,19 @@ class AridityTest < Minitest::Test
     node, ancestors = find_node(built, Prism::CallNode, name: :sig)
 
     refute @aridity.arid?(node, ancestors)
+  end
+
+  def test_an_executable_sig_dsl_is_mutated
+    built = source(<<~RUBY)
+      class Workflow
+        def self.sig; yield; end
+        def self.result
+          sig { 41 + 1 }
+        end
+      end
+    RUBY
+
+    assert analyze(built).any? { |mutant| mutant.operator == :aor && mutant.line == 4 }
   end
 
   def test_a_sorbet_helper_argument_value_is_not_arid

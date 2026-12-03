@@ -279,8 +279,9 @@ fixtures, per-child SQLite copies, PostgreSQL templates, and MySQL clones, plus 
 cannot be targeted. `bin/check-rails` runs both campaigns, with a throwaway MySQL server for the
 MySQL half.
 
-Sorbet and Packwerk need no hook of their own. `sig` blocks are arid and the call shape of
-`T.let`, `T.must`, `T.cast`, `T.nilable` and the `T::Struct` field declarations is not a mutation
+Sorbet and Packwerk need no hook of their own. A `sig` block following `extend T::Sig` in the
+same scope is arid. The call shape of `T.let`, `T.must`, `T.cast`, `T.nilable` (also spelled `::T`)
+and the `T::Struct` field declarations is not a mutation
 site, so a campaign measures the method bodies instead of the type layer; the values beside those
 helpers still mutate. A packwerk package is ordinary autoloaded code under `packs/<name>/app`, so
 the setup's `eager_load!` covers it once the app puts those directories on `config.autoload_paths`

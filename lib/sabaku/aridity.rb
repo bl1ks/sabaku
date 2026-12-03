@@ -54,7 +54,7 @@ module Sabaku
       when Prism::IfNode, Prism::UnlessNode, Prism::WhileNode, Prism::UntilNode
         guarded_statement_arid?(node, ancestors)
       when Prism::CallNode
-        sorbet_signature?(node) || call_arid?(node)
+        sorbet_signature?(node, ancestors) || call_arid?(node)
       when Prism::SourceFileNode
         true
       when Prism::StringNode, Prism::SymbolNode, Prism::InterpolatedStringNode
@@ -77,13 +77,22 @@ module Sabaku
       body.all? { |statement| arid?(statement, ancestors + [node]) }
     end
 
-    # A Sorbet signature is type-level: sorbet-runtime evaluates the block once
-    # when the class is defined and keeps the result for its checks. Rewriting
-    # what it says cannot change behaviour a test observes, and a malformed
-    # block only stops the file from loading. The whole call, block included,
-    # is therefore arid rather than a source of skipped mutants.
-    def sorbet_signature?(node)
-      node.receiver.nil? && node.name == SORBET_SIGNATURE && !node.block.nil?
+    # A Sorbet signature describes runtime checks, not the method's behavior.
+    # Require lexical evidence: a project can have its own executable `sig` DSL.
+    def sorbet_signature?(node, ancestors)
+      return false unless node.receiver.nil? && node.name == SORBET_SIGNATURE && node.block.is_a?(Prism::BlockNode)
+
+      owner, statements = ancestors.last(2)
+      return false unless owner.is_a?(Prism::ProgramNode) || owner.is_a?(Prism::ClassNode) ||
+                          owner.is_a?(Prism::ModuleNode) || owner.is_a?(Prism::SingletonClassNode)
+      return false unless statements.is_a?(Prism::StatementsNode)
+
+      statements.body.take_while { |statement| !statement.equal?(node) }.any? do |statement|
+        statement.is_a?(Prism::CallNode) && statement.receiver.nil? && statement.name == :extend &&
+          statement.arguments&.arguments&.any? do |argument|
+            argument.is_a?(Prism::ConstantPathNode) && /\A(?:::)?T\s*::\s*Sig\z/.match?(argument.slice)
+          end
+      end
     end
 
     def call_arid?(node)

@@ -23,7 +23,8 @@ module Sabaku
 
       # `T.let`, `T.must`, `T.cast`, `T.nilable`, `T::Configuration...`: every
       # Sorbet runtime call sits under the root `T` constant.
-      SORBET_NAMESPACE = "T"
+      SORBET_NAMESPACE = /\A(?:::)?T(?:\s*::|\z)/.freeze
+      SORBET_STRUCT = /\A(?:::)?T\s*::\s*(?:Struct|ImmutableStruct|InexactStruct)\z/.freeze
       # `prop` and `const` declare a `T::Struct` field. Dropping an argument
       # changes the field list, which the class cannot re-evaluate, or leaves
       # a declaration that no test can observe; the default value beside them
@@ -47,7 +48,7 @@ module Sabaku
       end
 
       def self.mutations(node, source)
-        return [] unless safe?(node)
+        return [] unless safe?(node, source)
 
         arguments = node.arguments ? node.arguments.arguments : []
         return [] if arguments.any?(Prism::MissingNode)
@@ -63,22 +64,35 @@ module Sabaku
 
       # `a&.b` rewrites into a different control flow when the receiver is
       # dropped, and a naked `b` would lose the safe navigation entirely.
-      def self.safe?(node)
+      def self.safe?(node, source)
         return false unless node.call_operator_loc.nil? || node.call_operator_loc.slice == "."
-        return false if sorbet_declaration?(node) || sorbet_type_receiver?(node.receiver)
+        return false if sorbet_declaration?(node, source) || sorbet_type_receiver?(node.receiver)
 
         true
       end
 
-      def self.sorbet_declaration?(node)
-        node.receiver.nil? && SORBET_DECLARATIONS.include?(node.name)
+      def self.sorbet_declaration?(node, source)
+        return false unless node.receiver.nil? && SORBET_DECLARATIONS.include?(node.name)
+
+        # Descend only through nodes spanning the call, and require it to be a
+        # direct class-body statement rather than an ordinary method call.
+        location = node.location
+        cursor = source.ast
+        while cursor && !cursor.equal?(node)
+          if cursor.is_a?(Prism::ClassNode) && cursor.superclass.is_a?(Prism::ConstantPathNode) &&
+             SORBET_STRUCT.match?(cursor.superclass.slice) && cursor.body&.body&.include?(node)
+            return true
+          end
+          cursor = cursor.compact_child_nodes.find do |child|
+            child.location.start_offset <= location.start_offset && child.location.end_offset >= location.end_offset
+          end
+        end
+        false
       end
 
       def self.sorbet_type_receiver?(receiver)
-        return false if receiver.nil?
-
-        slice = receiver.slice
-        slice == SORBET_NAMESPACE || slice.start_with?("#{SORBET_NAMESPACE}::")
+        (receiver.is_a?(Prism::ConstantReadNode) || receiver.is_a?(Prism::ConstantPathNode)) &&
+          SORBET_NAMESPACE.match?(receiver.slice)
       end
 
       def self.receiver_removal(node, source, original)

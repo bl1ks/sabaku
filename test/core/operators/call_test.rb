@@ -61,6 +61,8 @@ class CallTest < Minitest::Test
       "T.let(value, String)\n",
       "T.must(value)\n",
       "T.cast(value, Integer)\n",
+      "::T.must(value)\n",
+      "::T::Configuration.default_checked_level = :always\n",
       "T::Configuration.default_checked_level = :always\n"
     ]
     sources.each do |text|
@@ -69,8 +71,23 @@ class CallTest < Minitest::Test
   end
 
   def test_sorbet_struct_declarations_keep_their_shape
-    assert_empty replacements("prop :currency, String, default: \"JPY\"\n")
-    assert_empty replacements("const :cents, Integer\n")
+    assert_empty replacements(<<~RUBY)
+      class Money < ::T::Struct
+        prop :currency, String, default: "JPY"
+        const :cents, Integer
+      end
+    RUBY
+  end
+
+  def test_ordinary_calls_named_like_struct_declarations_are_mutated
+    refute_empty replacements("prop :currency, String, default: \"JPY\"\n")
+    refute_empty replacements(<<~RUBY)
+      class Money < T::Struct
+        def currency
+          const :currency, String
+        end
+      end
+    RUBY
   end
 
   def test_a_call_on_a_domain_t_something_is_still_mutated

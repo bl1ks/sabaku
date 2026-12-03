@@ -219,10 +219,10 @@ Nothing to hook. A signature is an ordinary Ruby call that sorbet-runtime evalua
 is defined, so the file reloads in a child the same way any other file does. Three things matter
 for a campaign.
 
-A `sig { ... }` block is type-level and carries no mutants. sorbet-runtime reads it once, when the
-class is defined; a test can observe the error a broken one raises, never the change a rewrite
-describes. Mutating it would spend the line on a mutant no assertion can kill for the right
-reason.
+A `sig { ... }` block following an explicit `extend T::Sig` in the same scope is type-level and
+carries no mutants. The analyzer uses that lexical marker to distinguish Sorbet from executable
+DSLs also named `sig`; it does not infer indirect mixins. Mutating a Sorbet signature would spend
+the line on a mutant no assertion can kill for the right reason.
 
 The call shape of `T.let`, `T.must`, `T.cast`, `T.nilable`, `T.type_alias` and the `T::Struct`
 field declarations (`prop`, `const`) is not a mutation site either. Dropping the receiver of

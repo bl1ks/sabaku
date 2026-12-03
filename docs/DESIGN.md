@@ -374,8 +374,8 @@ Suppressed because unit tests do not assert them, or because killing them teache
 - calls to `puts`, `print`, `p`, `pp`, `warn`, `$stdout.*`, `$stderr.*`, `Kernel#printf`
 - calls on a receiver named `logger`, `@logger`, `Rails.logger`, `ActiveSupport::Logger`
 - `require`, `require_relative`, `load`, `autoload`
-- Sorbet `sig` calls with a block: the block is type-level, evaluated once when the class is
-  defined, and no test can observe a change to it; only a malformed one raises at load
+- Sorbet `sig` blocks after `extend T::Sig` in the same lexical scope: only declarations with
+  this evidence are arid, since another DSL can use `sig` to run ordinary application code
 - `attr_accessor`, `attr_reader`, `attr_writer`, `include`, `extend`, `prepend`, `private`,
   `protected`, `public`, `module_function`, `alias_method`, `using`
 - assignment to an all-uppercase constant (`MAX_RETRIES = 3`)
