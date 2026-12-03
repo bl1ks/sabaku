@@ -148,6 +148,7 @@ module Sabaku
           return [] if other_live_threads?
 
           pid = Process.fork do
+            lead_own_group
             written = false
             begin
               Marshal.dump(run_probes(source, mutants, ids), result)
@@ -185,18 +186,35 @@ module Sabaku
         end
       end
 
+      # A probe runs the suite's own test, and a test may start processes. The
+      # child leads a new process group so the deadline takes those with it, the
+      # way the runner does for its mutant children.
+      def lead_own_group
+        Process.setpgid(0, 0)
+      rescue SystemCallError, NotImplementedError
+        nil
+      end
+
       def stop_probe(pid)
         return if Process.waitpid(pid, Process::WNOHANG)
 
-        begin
-          Process.kill(:KILL, pid)
-        rescue Errno::ESRCH
-          # It exited between checking and sending the signal.
-        ensure
-          Process.waitpid(pid)
-        end
+        kill_probe(pid)
+        Process.waitpid(pid)
       rescue Errno::ECHILD
         # An interrupt may arrive after wait2 reaped the child.
+      end
+
+      def kill_probe(pid)
+        begin
+          Process.kill(:KILL, -pid)
+        rescue Errno::ESRCH, Errno::EPERM, Errno::EINVAL
+          nil
+        end
+        begin
+          Process.kill(:KILL, pid)
+        rescue Errno::ESRCH, Errno::EPERM
+          nil
+        end
       end
 
       def run_probes(source, mutants, ids)

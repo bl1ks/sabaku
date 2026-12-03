@@ -38,6 +38,48 @@ class CoverageSamplerTest < Minitest::Test
     assert_raises(Errno::ESRCH) { Process.kill(0, pid) }
   end
 
+  # A killed process stays visible as a zombie until its parent reaps it, and the
+  # orphan is reaped by whatever init this container has.
+  def process_state(pid)
+    File.read("/proc/#{pid}/stat").split(") ").last.split(" ").first
+  rescue Errno::ENOENT
+    "gone"
+  end
+
+  # A test can start its own processes. The probe child leads its own process
+  # group so the deadline takes those processes with it; the runner does the same
+  # for its children, and a leftover from a timed-out probe would hold ports and
+  # database locks past the campaign.
+  def test_a_timed_out_probe_takes_the_processes_its_test_started_with_it
+    pid_file = File.join(Dir.tmpdir, "sabaku-probe-group-#{Process.pid}-#{rand(1_000_000)}")
+    grandchild = nil
+    sampler_class = Class.new(Sabaku::Adapters::CoverageSampler) do
+      define_method(:run_probes) do |*|
+        child = Process.spawn("sleep", "30")
+        File.write(pid_file, child.to_s)
+        sleep 10
+      end
+    end
+    sampler = sampler_class.new(config_for(timeout: 0.3), nil, [])
+
+    result = sampler.send(:collect_weak_in_child, nil, [], [])
+
+    assert_equal [nil, nil, "weak probe exceeded 0.3s deadline"], result
+    grandchild = Integer(File.read(pid_file))
+    state = process_state(grandchild)
+    # A killed process is a zombie until something reaps it; when the container's
+    # init does that first, /proc is already gone. Both mean the signal reached it.
+    refute_includes %w[R S D], state,
+                    "the process the probe test started outlived the deadline"
+  ensure
+    File.unlink(pid_file) if pid_file && File.exist?(pid_file)
+    begin
+      Process.kill(:KILL, grandchild) if grandchild
+    rescue Errno::ESRCH, Errno::EPERM
+      nil
+    end
+  end
+
   # `--require` is documented as applied after Coverage.start and before the
   # tests, and that seam is the only way to load a file the suite's own loader
   # cannot reach. Only the process-isolation child read it.
