@@ -280,8 +280,9 @@ reported separately and never enter the denominator.
 3. The weak pass reloads probe-instrumented copies of the target files over the originals, then
    runs only the tests the runner can select for a probe-eligible mutant. `Weak.test_id` is set
    to the running test so every probe attributes its evaluation. A probe that cannot be installed
-   (a file whose reload raises, a mutant without pure operands) simply leaves its mutant
-   `:unknown`, which runs normally.
+   (a file whose reload raises, a mutant without pure operands, or a probe child that exceeds
+   the configured timeout) leaves its mutant `:unknown`, which runs normally. The sampler
+   terminates and reaps an unfinished probe child when it times out or unwinds.
 
 One line kind has no per-test owner. Ruby marks an endless method's line (`def m = expr`) when the
 class body runs and never increments it on a call, so the delta after a test is zero even though

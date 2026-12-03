@@ -157,14 +157,46 @@ module Sabaku
               exit!(written ? 0 : 1)
             end
           end
-          _, status = Process.wait2(pid)
+          status = wait_for_probe(pid)
+          return [nil, nil, "weak probe exceeded #{@config.timeout}s deadline"] unless status
+
+          pid = nil
           return [nil, nil, "weak probe child failed (#{status})"] unless status.success?
 
           result.rewind
           Marshal.load(result, freeze: true)
+        ensure
+          stop_probe(pid) if pid
         end
       rescue StandardError, NotImplementedError => e
         [nil, nil, "weak probe child (#{e.class}: #{e.message})"]
+      end
+
+      def wait_for_probe(pid)
+        deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + @config.timeout
+        loop do
+          finished = Process.wait2(pid, Process::WNOHANG)
+          return finished.last if finished
+
+          remaining = deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC)
+          return nil if remaining <= 0
+
+          sleep([remaining, 0.01].min)
+        end
+      end
+
+      def stop_probe(pid)
+        return if Process.waitpid(pid, Process::WNOHANG)
+
+        begin
+          Process.kill(:KILL, pid)
+        rescue Errno::ESRCH
+          # It exited between checking and sending the signal.
+        ensure
+          Process.waitpid(pid)
+        end
+      rescue Errno::ECHILD
+        # An interrupt may arrive after wait2 reaped the child.
       end
 
       def run_probes(source, mutants, ids)

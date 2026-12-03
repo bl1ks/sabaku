@@ -20,6 +20,24 @@ class CoverageSamplerTest < Minitest::Test
     Minitest.parallel_executor.start
   end
 
+  def test_a_timed_out_weak_probe_is_reaped_without_evidence
+    sampler_class = Class.new(Sabaku::Adapters::CoverageSampler) do
+      private
+
+      def run_probes(*)
+        sleep 10
+      end
+    end
+    sampler = sampler_class.new(config_for(timeout: 0.05), nil, [])
+
+    result = sampler.send(:collect_weak_in_child, nil, [], [])
+
+    assert_equal [nil, nil, "weak probe exceeded 0.05s deadline"], result
+    pid = $?.pid
+    assert_equal Signal.list.fetch("KILL"), $?.termsig
+    assert_raises(Errno::ESRCH) { Process.kill(0, pid) }
+  end
+
   def test_shipping_test_covers_shipping_lines_and_not_unrelated_ones
     in_project("minitest_calc") do
       source = Sabaku::Source.new("lib/pricing.rb", File.read("lib/pricing.rb"))
