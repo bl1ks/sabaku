@@ -183,8 +183,8 @@ module Sabaku
         end
         o.on("--diff=PATH", "JSON {path => [lines]} to restrict mutation") do |v|
           raw = JSON.parse(File.read(v))
-          options[:diff_ranges] = raw.transform_values do |lines|
-            lines.map { |l| Array(l).first..Array(l).last }
+          options[:diff_ranges] = raw.to_h do |path, lines|
+            [relative(path), lines.map { |l| Array(l).first..Array(l).last }]
           end
         end
         o.on("--since=REV", "only mutate lines that changed since REV") { |v| options[:since] = v }
@@ -233,7 +233,7 @@ module Sabaku
     def build_config(options)
       overrides = options.dup
       if (path = overrides.delete(:setup_path))
-        overrides[:setup] = Sabaku.setup(path)
+        overrides[:setup] = load_setup(path)
         overrides[:setup_path] = path
       end
       if (revision = overrides.delete(:since))
@@ -244,6 +244,15 @@ module Sabaku
                 coverage isolation report output env requires setup setup_path fail_fast baseline weak
                 kill_matrix]
       Config.default(**overrides.slice(*keys))
+    end
+
+    # A setup file is configuration, not a test. A syntax error in it is a sabaku
+    # error that names the file, not a Ruby backtrace that reads like a red suite
+    # and exits 1.
+    def load_setup(path)
+      Sabaku.setup(path)
+    rescue ScriptError => e
+      raise Sabaku::Error, "setup file #{path} could not be loaded: #{e.class}: #{e.message}"
     end
 
     def load_sources(cfg)
@@ -261,8 +270,13 @@ module Sabaku
       globs.any? { |glob| File.fnmatch?(glob, relative(file), File::FNM_PATHNAME | File::FNM_EXTGLOB) }
     end
 
+    # The analyzer keys a file by its project-relative path, and `git diff` and a
+    # --diff JSON hand out keys in that same shape. A path the user types may
+    # carry a `./` or be absolute, so normalize before either side is compared.
     def relative(file)
-      file.sub(%r{\A#{Regexp.escape(Dir.pwd)}/}, "")
+      absolute = File.expand_path(file)
+      prefix = Dir.pwd.end_with?("/") ? Dir.pwd : "#{Dir.pwd}/"
+      absolute.delete_prefix(prefix)
     end
 
     def start_adapter
@@ -298,7 +312,10 @@ module Sabaku
       return unless cfg.output
 
       File.write(cfg.output, JSON.pretty_generate(report.to_h))
-      @out.puts("wrote #{cfg.output}") unless cfg.report == :quiet
+      # The JSON report is a machine-readable stream; a prose line after it breaks
+      # every consumer that pipes stdout into a parser. The terminal report keeps
+      # the acknowledgement.
+      @out.puts("wrote #{cfg.output}") if cfg.report == :terminal
     end
 
     def cpu_count

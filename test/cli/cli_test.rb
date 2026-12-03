@@ -91,6 +91,78 @@ class CLITest < Minitest::Test
     end
   end
 
+  def test_a_dot_path_still_applies_the_since_filter
+    Dir.mktmpdir("sabaku-cli-git-dot") do |dir|
+      Dir.chdir(dir) do
+        FileUtils.mkdir_p("lib")
+        File.write("lib/subject.rb", "def one(a, b)\n  a + b\nend\n\ndef two(a, b)\n  a * b\nend\n")
+        git("init", "-q")
+        git("config", "user.email", "test@example.com")
+        git("config", "user.name", "Test")
+        git("add", "-A")
+        git("-c", "maintenance.auto=false", "-c", "gc.auto=0", "commit", "-qm", "one")
+        File.write("lib/subject.rb", "def one(a, b)\n  a + b\nend\n\ndef two(a, b)\n  a / b\nend\n")
+
+        _code, plain, = start(["list", "lib", "--since=HEAD"])
+        code, dot, err = start(["list", ".", "--since=HEAD"])
+
+        assert_equal 0, code, err
+        assert_equal total(plain), total(dot), "`list .` and `list lib` disagree:\n#{dot}"
+        refute_equal 0, total(dot), "a changed line must not vanish when the path is spelled `.`"
+      end
+    ensure
+      reap_stragglers
+    end
+  end
+
+  def test_a_dot_slash_diff_key_names_the_same_file
+    in_project do
+      File.write("diff.json", JSON.generate("./lib/subject.rb" => [2]))
+
+      code, out, err = start(["list", ".", "--diff=diff.json"])
+
+      assert_equal 0, code, err
+      assert_equal 1, total(out), "the ./ key should narrow to the same file:\n#{out}"
+    end
+  end
+
+  def test_a_setup_file_that_does_not_parse_exits_2_without_a_backtrace
+    in_project do
+      File.write("setup_broken.rb", "def oops(\n")
+
+      code, _out, err = start(["run", "--report=quiet", "--setup=setup_broken.rb"])
+
+      assert_equal 2, code
+      assert_includes err, "setup_broken.rb"
+      refute_includes err, "sabaku/cli.rb", "a config error must not print a backtrace:\n#{err}"
+    end
+  end
+
+  def test_a_json_report_keeps_stdout_parseable_when_it_writes_a_file
+    in_project do
+      File.write("lib/pairing.rb", "def combine(a, b)\n  a + b\nend\n")
+      FileUtils.mkdir_p("test")
+      File.write("test/pairing_test.rb", <<~RUBY)
+        require "minitest/autorun"
+        require "pairing"
+
+        class PairingTest < Minitest::Test
+          def test_combine
+            assert_equal 5, combine(2, 3)
+          end
+        end
+      RUBY
+
+      code, out, err = start(["run", "lib/pairing.rb", "--report=json", "--output=report.json"])
+
+      assert_equal 0, code, err
+      parsed = JSON.parse(out)
+      assert_operator parsed["mutants"].to_i, :>, 0
+      refute_includes out, "wrote", "the JSON stream must not gain a prose line:\n#{out}"
+      assert File.file?("report.json")
+    end
+  end
+
   def test_per_line_all_keeps_every_candidate
     in_project do
       File.write("lib/subject.rb", "def add(a, b)\n  a + b\nend\n")
