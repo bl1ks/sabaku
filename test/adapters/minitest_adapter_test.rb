@@ -166,6 +166,23 @@ class MinitestAdapterTest < Minitest::Test
     end
   end
 
+  def test_nested_packwerk_tests_are_discovered_alongside_root_tests
+    Dir.mktmpdir do |root|
+      root_test = "test/sanity_test.rb"
+      nested_test = "packs/commerce/pricing/test/pricing_test.rb"
+      [root_test, nested_test].each do |relative|
+        path = File.join(root, relative)
+        FileUtils.mkdir_p(File.dirname(path))
+        File.write(path, "# discovery only\n")
+      end
+
+      Dir.chdir(root) do
+        expected = [nested_test, root_test].map { |path| File.expand_path(path) }
+        assert_equal expected, Sabaku::Adapters::MinitestAdapter.new.test_files
+      end
+    end
+  end
+
   def test_preload_survives_classes_that_override_name_and_raise
     shadow = Class.new do
       def self.name(*)

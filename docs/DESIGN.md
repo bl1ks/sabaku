@@ -191,7 +191,7 @@ Sweep = Data.define(:failed_ids)                 # every id that failed, in the 
 
 Discovery fails if no files match the test glob or the matched files expose no runnable test
 methods. The CLI exits `2`; disabling coverage cannot fix a missing suite. The default glob is
-`{test,packs/*/test}/**/*_test.rb`, so a packwerk package's suite is part of the suite the
+`{test,packs/**/test}/**/*_test.rb`, so a packwerk package's suite is part of the suite the
 adapter loads; `SABAKU_TEST_GLOB` replaces the pattern.
 
 `preload!` then repeated `run(ids)` in forked children is the fast path. `MinitestAdapter#run` must never

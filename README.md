@@ -102,7 +102,7 @@ tier has no test at all: the suite only exercises the ten-item tier.
 | `--limit=N` | none | cap the mutant count |
 
 Run it from the project root. `lib` and `test` are put on `$LOAD_PATH`, and test files are
-discovered with `{test,packs/*/test}/**/*_test.rb`: the app's own suite and the suite a packwerk
+discovered with `{test,packs/**/test}/**/*_test.rb`: the app's own suite and the suite a packwerk
 package keeps beside its code. Set `SABAKU_TEST_GLOB` to override the pattern. If no files match
 or the matched files register no tests, `run` exits `2` rather than reporting the mutants as
 uncovered. Set `SABAKU_NO_CACHE=1` to ignore the result cache.

@@ -254,7 +254,7 @@ needs.
   `config.autoload_paths` and `config.eager_load_paths` in `config/application.rb`, which is what
   `fixture/packs_app` does. The setup's `after_boot { Rails.application.eager_load! }` then covers
   the packages too.
-- The adapter discovers `packs/*/test/**/*_test.rb` by default, next to `test/**/*_test.rb`. That
+- The adapter discovers `packs/**/test/**/*_test.rb` by default, next to `test/**/*_test.rb`. That
   matters because Rails' own runner starts from `test/**/*_test.rb` unless it is given paths: a
   project whose suites live in packages would otherwise load no tests, and every mutant would be
   reported uncovered.
@@ -262,7 +262,7 @@ needs.
 Point the campaign at the application code and keep the test files out of the target:
 
 ```sh
-bundle exec sabaku run packs --exclude='packs/*/test/**/*' --setup=sabaku.rb --jobs=4
+bundle exec sabaku run packs --exclude='packs/**/test/**/*' --setup=sabaku.rb --jobs=4
 ```
 
 Sabaku does not run packwerk. A dependency or privacy violation is a static fact about constant
