@@ -107,8 +107,10 @@ module Sabaku
         name = node.name.to_s
         return [] unless IDENTIFIER.match?(name)
         return [] if KEYWORDS.include?(name)
-        # A receiverless call with no arguments and no block is already naked.
-        return [] if node.receiver.nil? && arguments.empty? && node.block.nil?
+        # Dropping the receiver of a receiverless call rewrites `exec a, b` into
+        # `exec(a, b)`: the same call, parsed the same way, so no test can kill
+        # it. Only a call with a receiver has a receiver to drop.
+        return [] if node.receiver.nil?
 
         original = source.slice(node)
         text = rebuild(node, source, arguments.map { |a| source.slice(a) }, receiver: false)

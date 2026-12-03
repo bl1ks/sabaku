@@ -19,6 +19,18 @@ class CallTest < Minitest::Test
     assert_includes replacements("x.first\n"), "first\n"
   end
 
+  # The parens do not change which call runs, so this rewrite is a guaranteed
+  # survivor: it either wastes the line's budget or displaces a real mutant.
+  def test_a_receiverless_call_is_not_rewritten_to_itself
+    assert_empty replacements(<<~RUBY)
+      exec <<~SQL
+        select 1
+      SQL
+    RUBY
+    refute_includes replacements("notify *rows\n"), "notify(*rows)\n"
+    refute_includes replacements("render layout: false\n"), "render(layout: false)\n"
+  end
+
   def test_argument_deletion_and_nil_substitution
     text = "f(a, b)\n"
     assert_includes replacements(text), "f\n"
