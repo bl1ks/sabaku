@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Audit devices from the defect campaign. Each subcommand runs in the dev
+# container; see harness/audit/README.md for the pre-registered invariants.
+set -euo pipefail
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+
+usage() {
+  echo "usage: bin/audit <corpus|oracle|metamorphic> [options]" >&2
+  echo "  corpus [--corpus=DIR] [--limit=N] [--reparse=N]" >&2
+  echo "  oracle [PROJECT] [SAMPLE_PER_OPERATOR]" >&2
+  echo "  metamorphic [FILE]" >&2
+}
+
+command=${1:-corpus}
+[ $# -gt 0 ] && shift
+
+case "$command" in
+  corpus) exec "$root/bin/rt" ruby -Ilib harness/audit/corpus.rb "$@" ;;
+  oracle) exec "$root/bin/rt" ruby -Ilib harness/audit/oracle.rb "$@" ;;
+  metamorphic) exec "$root/bin/rt" ruby -Ilib harness/audit/metamorphic.rb "$@" ;;
+  -h|--help|help) usage; exit 0 ;;
+  *) usage; exit 2 ;;
+esac

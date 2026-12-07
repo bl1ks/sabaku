@@ -17,6 +17,7 @@ themselves run on the host.
 | `./bin/practical` | The eight acceptance cases in `harness/` |
 | `./bin/formal` | Lean proofs, the Lean/Ruby replay, the Quint model at six steps. It runs `lake` and `quint` on the host, not in the container |
 | `./bin/check-rails` | Rails on SQLite and MySQL, against a throwaway `mysql:8.4` container |
+| `./bin/audit` | The discovery devices: corpus invariants, native re-execution oracle, metamorphic suite |
 
 `bin/rt` needs its image once: `docker build -f docker/Dockerfile -t sabaku:dev .`.
 `bin/check-rails` needs the Rails image first:

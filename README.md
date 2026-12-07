@@ -353,6 +353,8 @@ There is no Ruby on the host machine used for this work, so everything runs in t
 ./bin/practical                                         # the acceptance harness: eight
                                                         # projects this engine was not
                                                         # developed against
+./bin/audit corpus                                     # invariant sweep over the pinned
+                                                        # Prism fixture corpus
 ./bin/rt ruby -Ilib -Itest test/e2e/campaign_test.rb   # end to end against the fixtures
 ./bin/rt sh -c 'cd /app && ruby -Ilib -Itest -e "Dir[\"test/{core,adapters,cli}/**/*_test.rb\"].sort.each { |f| require File.expand_path(f) }"'
 ```
