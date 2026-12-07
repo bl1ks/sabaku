@@ -76,6 +76,39 @@ class AnalyzerTest < Minitest::Test
     assert_equal ids.uniq.size, ids.size
   end
 
+  # Two singleton-class expressions and two reopenings of one module are
+  # different places even when their bodies have the same shape. The scope name
+  # used to be identical and the ast path is relative to it, so the id collided
+  # and select_per_line silently dropped the second site.
+  def test_repeated_scopes_do_not_share_mutant_ids
+    singleton = source(<<~RUBY)
+      class << first
+        value.foo
+      end
+
+      class << second
+        value.foo
+      end
+    RUBY
+    reopened = source(<<~RUBY)
+      module M
+        value.foo
+      end
+
+      module M
+        value.foo
+      end
+    RUBY
+
+    [singleton, reopened].each do |built|
+      mutants = analyze(built, per_line: 99).select { |mutant| mutant.original == "value.foo" }
+
+      assert_equal [2, 6], mutants.map(&:line).uniq.sort, "one site vanished in:\n#{built.text}"
+      assert_equal 4, mutants.size, "expected both rewrites at both sites in:\n#{built.text}"
+      assert_equal 4, mutants.map(&:id).uniq.size, "ids collide in:\n#{built.text}"
+    end
+  end
+
   def test_the_same_body_in_two_scopes_is_two_mutants
     built = source("class A\n  def value(a, b)\n    a + b\n  end\nend\n\n" \
                    "class B\n  def value(a, b)\n    a + b\n  end\nend\n")

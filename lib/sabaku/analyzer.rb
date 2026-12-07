@@ -102,18 +102,28 @@ module Sabaku
     def descend_scope(node, source, scope, in_def)
       case node
       when Prism::DefNode
-        base = "#{scope}##{node.name}"
         # A file may reopen a class and define the same method twice. The second body is a
         # different place, so it gets its own scope and its mutants keep distinct ids.
-        count = (@scope_ordinals[base] += 1)
-        [count == 1 ? base : "#{base}~#{count}", true]
+        [ordinal_scope("#{scope}##{node.name}"), true]
       when Prism::ClassNode, Prism::ModuleNode
-        ["#{scope}::#{source.slice(node.constant_path)}", false]
+        # A reopened class or module is the same lexical scope name, and `ast_path` is
+        # relative to it. Two identically shaped sites would then hash to one id and the
+        # second would be dropped as a duplicate. The occurrence suffix keeps them apart.
+        [ordinal_scope("#{scope}::#{source.slice(node.constant_path)}"), false]
       when Prism::SingletonClassNode
-        ["#{scope}::<singleton>", false]
+        # Every singleton class opens the same name, so two `class << x` blocks collide the
+        # same way. The first occurrence keeps the bare name for existing cache entries.
+        [ordinal_scope("#{scope}::<singleton>"), false]
       else
         [scope, in_def]
       end
+    end
+
+    # The first occurrence keeps the bare name; repeats get `~2`, `~3`. The suffix is part
+    # of the id, so a file that never repeats a scope keeps its cache entries.
+    def ordinal_scope(base)
+      count = (@scope_ordinals[base] += 1)
+      count == 1 ? base : "#{base}~#{count}"
     end
 
     def verify!(operator, replacement, actual, source, node)
