@@ -86,25 +86,30 @@ that differs for any other reason exits 1.
 build there; the Rails image can. The declarations live in `harness/audit/Gemfile`; they are
 harness dependencies, not runtime dependencies of the gem.
 
-The comparable surface is mutant's **alive** set, which `mutant session subject` prints as a
-diff. The runner reproduces each rewritten method with sabaku's analyzer and checks that
-sabaku also reports it survived. Measured 2026-12-07:
+Mutant writes every mutation and its verdict to `.mutant/results/*.json.gz`. The runner reads
+that store instead of the CLI's alive-only display, matches each mutated method with sabaku's
+analyzer output, and compares killed/survived in both directions. A disagreement is
+adjudicated by applying sabaku's mutant to a disposable copy and running the project's native
+minitest command; a native verdict against sabaku is a `SABAKU WRONG` result and exits 1.
+Neutral mutations are counted separately and not compared.
+
+Measured 2026-12-08:
 
 | Metric | Value |
 | --- | --- |
-| Mutant alive mutations across the six fixture methods | 108 |
-| Rewrites with a sabaku equivalent | 6 |
-| Agree (both survived) | 6 |
-| Sabaku killed a mutant the gem left alive | 0 |
-| Alive rewrites with no sabaku equivalent | 102 |
+| Mutant mutations across the six fixture methods | 258 |
+| Killed / survived / neutral | 144 / 108 / 6 |
+| Rewrites present in both engines | 25 |
+| Agree (both killed or both survived) | 25 |
+| Disagreements | 0 |
+| Sabaku wrong per native adjudication | 0 |
+| Mutant-only rewrites (operator table) | 233 |
+| Sabaku-only rewrites | 98 |
 
-The 102 unmatched rewrites are an operator-table difference, not a disagreement: mutant
-emits `nil`, operand drops and literal substitutions that sabaku's operator catalog does not
-define. Mutant's CLI does not name its killed mutations, so the reverse direction (a sabaku
-kill that mutant leaves alive) is not claimed by this device. On the kill side, device B's
-native oracle is the independent check.
-
-This is a scope limitation, not a green oracle. The final audit report states the same.
+The comparable set is limited by the operator tables: mutant emits `nil`, operand drops and
+literal steps that sabaku does not define, and sabaku emits all arithmetic pairs where mutant
+flips one operator. The 25 matched rewrites now cover both directions. The unmatched sabaku
+rewrites are covered on the kill side by the native oracle in B.
 
 ## Self-test (meta-mutation)
 
