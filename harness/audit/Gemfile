@@ -1,0 +1,6 @@
+source "https://rubygems.org"
+
+# Audit device C only. The gem's runtime dependencies stay empty; these are
+# installed in a throwaway GEM_HOME by bin/audit mutant.
+gem "mutant", "0.17.1"
+gem "mutant-minitest", "0.17.1"

@@ -5,10 +5,11 @@ set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 
 usage() {
-  echo "usage: bin/audit <corpus|oracle|metamorphic> [options]" >&2
+  echo "usage: bin/audit <corpus|oracle|metamorphic|mutant> [options]" >&2
   echo "  corpus [--corpus=DIR] [--limit=N] [--reparse=N]" >&2
   echo "  oracle [PROJECT] [SAMPLE_PER_OPERATOR]" >&2
   echo "  metamorphic [FILE]" >&2
+  echo "  mutant" >&2
 }
 
 command=${1:-corpus}
@@ -18,6 +19,15 @@ case "$command" in
   corpus) exec "$root/bin/rt" ruby -Ilib harness/audit/corpus.rb "$@" ;;
   oracle) exec "$root/bin/rt" ruby -Ilib harness/audit/oracle.rb "$@" ;;
   metamorphic) exec "$root/bin/rt" ruby -Ilib harness/audit/metamorphic.rb "$@" ;;
+  mutant)
+    # mutant and mutant-minitest live in a throwaway GEM_HOME; the dev image has
+    # no make, so the native racc extension is built in the Rails image instead.
+    exec docker run --rm -v "$root:/app" -w /app \
+      -e HOME=/tmp -e RUBYOPT= \
+      "${AUDIT_IMAGE:-sabaku:rails}" bash -c \
+      'gem install --no-document --install-dir /tmp/gems "mutant:0.17.1" "mutant-minitest:0.17.1" >/dev/null &&
+       ruby -Ilib harness/audit/mutant.rb'
+    ;;
   -h|--help|help) usage; exit 0 ;;
   *) usage; exit 2 ;;
 esac

@@ -66,15 +66,31 @@ Measured: `fixture/minitest_calc` 18 sampled, `harness/cases/grading/project` 38
 
 ## C. Differential oracle against the mutant gem
 
-`mutant` 0.17.1 is installed in a throwaway `/tmp/gems` inside `sabaku:rails` (the dev
-image has no `make`, so the native `racc` extension cannot build there). `mutant util
-mutation -e CODE` emits its mutation set for a snippet, which can be aligned with
-sabaku's replacements for the overlapping operator families.
+`bin/audit mutant` runs in the `sabaku:rails` image, installs `mutant` 0.17.1 and
+`mutant-minitest` 0.17.1 into a throwaway `/tmp/gems`, and compares the two engines on
+`fixture/minitest_calc`. The dev image has no `make`, so the native `racc` extension cannot
+build there; the Rails image can. The declarations live in `harness/audit/Gemfile`; they are
+harness dependencies, not runtime dependencies of the gem.
 
-The set comparison is not part of `bin/audit` yet. The kill comparison needs
-`mutant-minitest`; the scratch image loads the integration but the first campaign was not
-finished inside the prototype's time box. Both are behind the dev-dependency decision in
-the audit report. This is recorded as a limitation, not a passing oracle.
+The comparable surface is mutant's **alive** set, which `mutant session subject` prints as a
+diff. The runner reproduces each rewritten method with sabaku's analyzer and checks that
+sabaku also reports it survived. Measured 2026-12-07:
+
+| Metric | Value |
+| --- | --- |
+| Mutant alive mutations across the six fixture methods | 108 |
+| Rewrites with a sabaku equivalent | 6 |
+| Agree (both survived) | 6 |
+| Sabaku killed a mutant the gem left alive | 0 |
+| Alive rewrites with no sabaku equivalent | 102 |
+
+The 102 unmatched rewrites are an operator-table difference, not a disagreement: mutant
+emits `nil`, operand drops and literal substitutions that sabaku's operator catalog does not
+define. Mutant's CLI does not name its killed mutations, so the reverse direction (a sabaku
+kill that mutant leaves alive) is not claimed by this device. On the kill side, device B's
+native oracle is the independent check.
+
+This is a scope limitation, not a green oracle. The final audit report states the same.
 
 ## D. Metamorphic suite
 
