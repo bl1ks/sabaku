@@ -64,6 +64,13 @@ because they are not a killed/survived claim.
 Measured: `fixture/minitest_calc` 18 sampled, `harness/cases/grading/project` 38 sampled,
 `harness/cases/selection/project` 40 sampled, 0 disagreements.
 
+`./bin/audit coverage` checks the other half of B. It calls `CoverageSampler` once, then runs
+each test alone in a fresh process with Ruby's stdlib `Coverage` and compares the test set for
+every target line. On `fixture/minitest_calc`: 6 tests, 54 lines, 13 differing lines, all 13
+are hit while the test files load (class, module, `def`, constant and `attr_reader` lines) and
+therefore have no per-test owner by design; 0 unclassified. A line that differs for any other
+reason exits 1.
+
 ## C. Differential oracle against the mutant gem
 
 `bin/audit mutant` runs in the `sabaku:rails` image, installs `mutant` 0.17.1 and
