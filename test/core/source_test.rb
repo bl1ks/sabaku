@@ -47,6 +47,18 @@ class SourceTest < Minitest::Test
     assert_equal 2, built.line_of(text.bytesize - 1)
   end
 
+  # The parse-error path names the line by slicing the bytes before the error.
+  # On a UTF-8 string with an invalid byte in a comment, String#count raised
+  # ArgumentError, so a broken file crashed instead of reporting the parse error.
+  def test_parse_error_after_invalid_utf8_comment_raises_sabaku_error
+    text = "x = 1 # \xFF\nif\n".dup.force_encoding(Encoding::UTF_8)
+    refute_predicate text, :valid_encoding?
+
+    error = assert_raises(Sabaku::Error) { source(text, "bad.rb") }
+    assert_match(/bad\.rb:2/, error.message)
+    assert_match(/does not parse/, error.message)
+  end
+
   def test_flat_nodes_is_preorder_and_excludes_root
     enumerator = @source.flat_nodes
     assert_instance_of Enumerator, enumerator

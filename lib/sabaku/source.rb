@@ -28,7 +28,9 @@ module Sabaku
       first = result.errors.first
       return if first.nil?
 
-      line = @text.byteslice(0, first.location.start_offset).to_s.count("\n") + 1
+      # Count bytes, not characters: a comment may hold bytes that are invalid in the
+      # string's encoding, and String#count validates UTF-8 before it counts.
+      line = @text.byteslice(0, first.location.start_offset).to_s.b.count("\n") + 1
       raise Sabaku::Error,
             "#{@rel_path}:#{line}: #{first.message} (the file does not parse, so it " \
             "cannot be mutated; pass --exclude to skip it)"
