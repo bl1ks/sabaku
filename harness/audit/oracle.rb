@@ -18,6 +18,15 @@ project_arg = ARGV.find { |arg| !arg.start_with?("--") } || File.join(ROOT, "fix
 sample_arg = ARGV.find { |arg| arg.match?(/\A\d+\z/) }
 SAMPLE_PER_OPERATOR = (sample_arg || "6").to_i
 TIMEOUT = 10
+options = { target: "lib", tests: nil, test_glob: nil, skip_oracle: false }
+ARGV.each do |arg|
+  case arg
+  when /\A--target=(.+)\z/ then options[:target] = Regexp.last_match(1)
+  when /\A--tests=(.+)\z/ then options[:tests] = Regexp.last_match(1).split(",")
+  when /\A--test-glob=(.+)\z/ then options[:test_glob] = Regexp.last_match(1)
+  when "--skip-oracle" then options[:skip_oracle] = true
+  end
+end
 
 def capture(*cmd, chdir:, env: {})
   out, err, status = Open3.capture3(env, *cmd, chdir: chdir)
@@ -26,18 +35,26 @@ rescue StandardError => e
   ["", "#{e.class}: #{e.message}", nil]
 end
 
-def native(project)
-  capture("ruby", "-Ilib", "-Itest", "-e",
-          'Dir["test/**/*_test.rb"].sort.each { |f| require File.expand_path(f) }',
-          chdir: project)
+def native(project, tests = nil)
+  if tests && !tests.empty?
+    capture("ruby", "-Ilib", "-Itest", "-e",
+            'ENV.fetch("TESTS").split(",").each { |f| require File.expand_path(f) }',
+            chdir: project, env: { "TESTS" => tests.join(",") })
+  else
+    capture("ruby", "-Ilib", "-Itest", "-e",
+            'Dir["test/**/*_test.rb"].sort.each { |f| require File.expand_path(f) }',
+            chdir: project)
+  end
 end
 
-def run_sabaku(project, extra, timeout)
+def run_sabaku(project, extra, timeout, target, test_glob)
   output = File.join(project, "audit-report-#{extra.join.gsub(/[^a-z0-9]/i, "")}.json")
+  env = { "SABAKU_NO_CACHE" => "1", "RUBYOPT" => ENV["RUBYOPT"].to_s }
+  env["SABAKU_TEST_GLOB"] = test_glob if test_glob
   _, err, status = capture(
-    "ruby", File.join(ROOT, "bin/sabaku"), "run", "lib", "--per-line=all",
+    "ruby", File.join(ROOT, "bin/sabaku"), "run", target, "--per-line=all",
     "--timeout=#{timeout}", "--report=json", "--output=#{output}", *extra,
-    chdir: project, env: { "SABAKU_NO_CACHE" => "1", "RUBYOPT" => ENV["RUBYOPT"].to_s }
+    chdir: project, env: env
   )
   report = File.exist?(output) ? JSON.parse(File.read(output)) : nil
   [report, err, status]
@@ -53,27 +70,36 @@ FileUtils.cp_r(project_arg, project)
 FileUtils.rm_f(Dir[File.join(project, ".sabaku-cache.json"), File.join(project, ".mutation-cache.json")])
 
 begin
-  base_out, base_err, base_status = native(project)
+  base_out, base_err, base_status = native(project, options[:tests])
   unless base_status&.success?
     warn "baseline suite is red:\n#{base_out}\n#{base_err}"
     exit 2
   end
   puts JSON.generate(step: "baseline", runs: base_out[/^\d+ runs,/], status: base_status.exitstatus)
 
-  cheap, cheap_err, cheap_status = run_sabaku(project, [], TIMEOUT)
-  oracle, oracle_err, oracle_status = run_sabaku(project, ["--no-coverage", "--no-weak"], TIMEOUT)
-  [[cheap, cheap_err, cheap_status, "cheap"], [oracle, oracle_err, oracle_status, "oracle"]].each do |report, err, status, name|
-    next if report
-
-    warn "#{name} path produced no report (exit #{status&.exitstatus}): #{err}"
+  cheap, cheap_err, cheap_status = run_sabaku(project, [], TIMEOUT, options[:target],
+                                              options[:test_glob])
+  unless cheap
+    warn "cheap path produced no report (exit #{cheap_status&.exitstatus}): #{cheap_err}"
     exit 2
   end
-  puts JSON.generate(step: "campaign", cheap_exit: cheap_status.exitstatus,
-                     oracle_exit: oracle_status.exitstatus,
-                     cheap_mutants: cheap["mutants"], oracle_mutants: oracle["mutants"])
 
-  cheap_by_id = cheap["results"].to_h { |row| [row["mutant"]["id"], row] }
-  oracle_by_id = oracle["results"].to_h { |row| [row["mutant"]["id"], row] }
+  oracle = nil
+  oracle_status = nil
+  unless options[:skip_oracle]
+    oracle, oracle_err, oracle_status = run_sabaku(project, ["--no-coverage", "--no-weak"],
+                                                   TIMEOUT, options[:target],
+                                                   options[:test_glob])
+    unless oracle
+      warn "oracle path produced no report (exit #{oracle_status&.exitstatus}): #{oracle_err}"
+      exit 2
+    end
+  end
+  puts JSON.generate(step: "campaign", cheap_exit: cheap_status.exitstatus,
+                     oracle_exit: oracle_status&.exitstatus,
+                     cheap_mutants: cheap["mutants"], oracle_mutants: oracle&.dig("mutants"))
+
+  oracle_by_id = oracle ? oracle["results"].to_h { |row| [row["mutant"]["id"], row] } : {}
   comparable = cheap["results"].select { |row| %w[killed survived].include?(row["status"]) }
   sample = comparable.group_by { |row| row["mutant"]["operator"] }.sort.flat_map do |_op, rows|
     rows.sort_by { |row| [row["mutant"]["path"], row["mutant"]["start_offset"]] }
@@ -89,7 +115,7 @@ begin
                        mutant["replacement"])
     File.binwrite(path, mutated)
     begin
-      out, err, status = native(project)
+      out, err, status = native(project, options[:tests])
     ensure
       File.binwrite(path, original)
     end
@@ -121,12 +147,15 @@ begin
     project: project_arg,
     sample: results.size,
     confusion_cheap_native: matrix(results, :cheap, :native),
-    confusion_oracle_native: matrix(results, :oracle, :native),
-    confusion_cheap_oracle: matrix(results, :cheap, :oracle),
-    disagreements: results.reject { |row| row[:cheap] == row[:native] && row[:oracle] == row[:native] },
+    confusion_oracle_native: oracle ? matrix(results, :oracle, :native) : {},
+    confusion_cheap_oracle: oracle ? matrix(results, :cheap, :oracle) : {},
+    disagreements: results.reject do |row|
+      row[:cheap] == row[:native] && (row[:oracle].nil? || row[:oracle] == row[:native])
+    end,
     results: results
   }
-  output = File.join(ROOT, "tmp/audit", "oracle-#{File.basename(project_arg)}.json")
+  slug = "#{File.basename(project_arg)}-#{options[:target].gsub(/[^a-z0-9]+/i, "-")}"
+  output = File.join(ROOT, "tmp/audit", "oracle-#{slug}.json")
   FileUtils.mkdir_p(File.dirname(output))
   File.write(output, JSON.pretty_generate(report))
 

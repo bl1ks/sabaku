@@ -73,6 +73,15 @@ because they are not a killed/survived claim.
 Measured: `fixture/minitest_calc` 35 sampled, `harness/cases/grading/project` 38 sampled,
 `harness/cases/selection/project` 40 sampled, 113 total, 0 disagreements.
 
+For a held-out repository the oracle accepts `--target=PATH`, `--tests=FILE[,FILE]` and
+`--test-glob=GLOB`, so one unit can be checked without running the project's whole suite.
+`--skip-oracle` drops sabaku's expensive path, which matters when the target has hundreds of
+mutants; the native comparison is still the independent one.
+
+Held-out kill run: `minitest/minitest` v6.1.0 (`224245d`), target
+`lib/minitest/path_expander.rb`, native test `test/minitest/test_path_expander.rb`. 770
+mutants, 26 sampled, 22 killed and 4 survived by native rerun, 0 disagreements.
+
 `./bin/audit coverage` checks the other half of B. It calls `CoverageSampler` once, then runs
 each test alone in a fresh process with Ruby's stdlib `Coverage` and compares the test set for
 every target line. The project is the argument; every `lib/**/*.rb` is a target.
