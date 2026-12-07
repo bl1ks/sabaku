@@ -31,6 +31,11 @@ Pre-registered invariants, fixed before the sweep first ran:
    full candidate set.
 10. No two mutants in one file share an id.
 
+`harness/corpus/prism-v1.5.2/EXPECTED.json` is the golden manifest: per file, the
+mutant count and a SHA-256 of the sorted ids. `--write-manifest` regenerates it; a
+deliberate operator change updates it in the same commit. Without the manifest a
+dropped mutant is invisible to every per-mutant check.
+
 BOM, CRLF, an invalid-UTF-8 comment and three heredoc variants run as in-memory files.
 Cost is bounded, not hidden: files above `--max-bytes=120000` are counted as skipped, the
 determinism run is capped at 800 mutants per file, and the reparse check samples 300
@@ -98,6 +103,29 @@ kill that mutant leaves alive) is not claimed by this device. On the kill side, 
 native oracle is the independent check.
 
 This is a scope limitation, not a green oracle. The final audit report states the same.
+
+## Self-test (meta-mutation)
+
+`harness/audit/ORACLE.md` is the pre-registration: eight synthetic faults, the device
+that must catch each, and the acceptance rule (8/8 detected, clean runs green, a miss
+is a harness bug). `./bin/audit self-test` loads one fault with `RUBYOPT` and runs only
+the named device. The faults live under `harness/audit/faults/` and are never loaded by
+a normal run.
+
+| Fault | Injected defect | Detector |
+| --- | --- | --- |
+| F1 | every tenth mutant dropped | corpus manifest |
+| F2 | id corrupted | corpus id check |
+| F3 | line moved 1000 past the span | corpus line_span |
+| F4 | replacement loses a byte, parse gate off | corpus reparse |
+| F5 | diff allowlist ignored | corpus diff |
+| F6 | replacement equals original | corpus noop |
+| F7 | one test's coverage dropped | coverage oracle |
+| F8 | killed/survived swapped in the report | native oracle |
+
+Measured 2026-12-08: clean corpus/coverage/oracle green, 8/8 faults detected, 0 false
+red, about 25 s. F1 originally exposed that the corpus could not see a dropped mutant;
+the manifest exists because of it.
 
 ## D. Metamorphic suite
 

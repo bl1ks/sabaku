@@ -26,6 +26,8 @@ options = {
   reparse: 300,
   output: File.join(OUT_DIR, "corpus.jsonl"),
   glob: "**/*.{rb,txt}",
+  manifest: nil,
+  write_manifest: false,
   allow_unparseable: false
 }
 
@@ -41,12 +43,21 @@ ARGV.each do |arg|
   when "--reparse" then options[:reparse] = Integer(value)
   when "--glob" then options[:glob] = value
   when "--output" then options[:output] = value
+  when "--manifest" then options[:manifest] = value
+  when "--write-manifest" then options[:write_manifest] = true
   when "--allow-unparseable" then options[:allow_unparseable] = true
   else
     warn "unknown option #{arg}"
     exit 2
   end
 end
+
+if options[:manifest].nil? && options[:corpus] == File.join(CORPUS_ROOT, "fixtures")
+  options[:manifest] = File.join(CORPUS_ROOT, "EXPECTED.json")
+end
+manifest = if options[:manifest] && !options[:write_manifest] && File.exist?(options[:manifest])
+             JSON.parse(File.read(options[:manifest]))
+           end
 
 OPS = Sabaku::Operator::Registry.ids
 
@@ -177,7 +188,7 @@ def check_source(rel, text, violations, options)
     end
   end
 
-  all.size
+  all
 rescue Sabaku::Error => e
   if options[:allow_unparseable]
     violations << { check: "unparseable", file: rel, detail: e.message.lines.first.strip }
@@ -200,7 +211,25 @@ rescue StandardError => e
   rescue StandardError
     nil
   end
-  0
+  []
+end
+
+def id_digest(list)
+  Digest::SHA256.hexdigest(list.map(&:id).sort.join("\n"))
+end
+
+def record_manifest(key, list, violations, manifest, options, manifest_files)
+  entry = { "mutants" => list.size, "ids" => id_digest(list) }
+  manifest_files[key] = entry
+  return if options[:write_manifest] || manifest.nil?
+
+  expected = manifest.dig("files", key)
+  if expected.nil?
+    violations << { check: "manifest_missing", file: key, detail: "no manifest entry" }
+  elsif expected["mutants"] != entry["mutants"] || expected["ids"] != entry["ids"]
+    violations << { check: "manifest", file: key,
+                    detail: "mutants #{expected["mutants"]} => #{entry["mutants"]}" }
+  end
 end
 
 started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
@@ -215,6 +244,7 @@ end
 mutants = 0
 skipped_large = []
 timings = []
+manifest_files = {}
 files.each do |path|
   rel = path.delete_prefix("#{ROOT}/")
   if File.size(path) > options[:max_bytes]
@@ -223,7 +253,10 @@ files.each do |path|
   end
   text = File.read(path)
   one = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-  mutants += check_source(rel, text, violations, options)
+  list = check_source(rel, text, violations, options)
+  mutants += list.size
+  record_manifest(path.delete_prefix("#{options[:corpus]}/"), list, violations, manifest, options,
+                  manifest_files)
   timings << [Process.clock_gettime(Process::CLOCK_MONOTONIC) - one, rel]
   warn "audit: #{timings.size}/#{files.size} files, #{mutants} mutants" if (timings.size % 50).zero?
 end
@@ -238,7 +271,10 @@ weird = {
   "heredoc_dash_interp" => "name = 'x'\ntext = <<-EOS\n  hello \#{name}\nEOS\nif text.size > 1 then text else '' end\n",
   "heredoc_raw" => "text = <<'EOS'\n  \#{not_interpolated}\nEOS\ntext\n"
 }
-weird.each { |name, text| check_source("weird/#{name}.rb", text, violations, options) }
+weird.each do |name, text|
+  list = check_source("weird/#{name}.rb", text, violations, options)
+  record_manifest("weird/#{name}.rb", list, violations, manifest, options, manifest_files)
+end
 
 drift = []
 err_files = []
@@ -262,6 +298,17 @@ if !options[:errors].to_s.empty? && Dir.exist?(options[:errors])
   end
 end
 
+if options[:write_manifest]
+  payload = {
+    "corpus" => options[:corpus].delete_prefix("#{ROOT}/"),
+    "operators" => OPS,
+    "per_line" => "all",
+    "files" => manifest_files.sort.to_h
+  }
+  FileUtils.mkdir_p(File.dirname(options[:manifest]))
+  File.write(options[:manifest], JSON.pretty_generate(payload))
+end
+
 elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
 FileUtils.mkdir_p(File.dirname(options[:output]))
 File.open(options[:output], "w") do |io|
@@ -274,6 +321,6 @@ puts JSON.generate(files: files.size, error_files: err_files.size,
                    skipped_large: skipped_large.size, version_drift: drift.size,
                    elapsed_s: elapsed.round(1),
                    slowest: timings.sort.last(3).map { |s, f| [s.round(2), f] },
-                   output: options[:output])
+                   manifest: options[:manifest], output: options[:output])
 puts JSON.generate(violations.first(10)) unless violations.empty?
 exit(violations.empty? ? 0 : 1)

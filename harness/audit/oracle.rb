@@ -37,7 +37,7 @@ def run_sabaku(project, extra, timeout)
   _, err, status = capture(
     "ruby", File.join(ROOT, "bin/sabaku"), "run", "lib", "--per-line=all",
     "--timeout=#{timeout}", "--report=json", "--output=#{output}", *extra,
-    chdir: project, env: { "SABAKU_NO_CACHE" => "1", "RUBYOPT" => "" }
+    chdir: project, env: { "SABAKU_NO_CACHE" => "1", "RUBYOPT" => ENV["RUBYOPT"].to_s }
   )
   report = File.exist?(output) ? JSON.parse(File.read(output)) : nil
   [report, err, status]
