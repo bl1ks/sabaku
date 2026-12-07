@@ -22,7 +22,8 @@ Mutation Testing at Google"*, ICSE-SEIP 2018) and drops the parts that cost more
 gem "sabaku", require: false
 ```
 
-Requires Ruby 3.2 or newer. Prism (the parser) ships with Ruby from 3.3. Verified against
+Requires Ruby 3.3 or newer, because Prism (the parser) ships with Ruby from 3.3 and the
+gem keeps zero runtime dependencies. Ruby 3.2 is not supported. Verified against
 minitest 5.25 and 6.1 on Ruby 3.4.12.
 
 ## Run
