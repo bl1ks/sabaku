@@ -49,9 +49,13 @@ Measured 2026-12-07 on the dev container (Ruby 3.4.12, Prism 1.5.3):
 | Ruby stdlib, 150 size-stratified files | 150 | 69,560 | 0 | 110 s |
 | Installed gems, 120 size-stratified files | 120 | 59,850 | 0 | 79 s |
 | `example/` | 2 | 97 | 0 | <1 s |
+| Held-out `ruby/rake` v13.2.1 (`d84f6ef`), 100-file sample | 94 | 31,972 | 0 | 23 s |
+| Held-out `sinatra/sinatra` v4.1.1 (`7b50a1b`), 100-file sample | 100 | 46,243 | 0 | 53 s |
 
 The first corpus found two defects (BUG-001 and BUG-002 in `docs/BUGS.md`) before it was
-pinned. They are now regression tests, not corpus exceptions.
+pinned. They are now regression tests, not corpus exceptions. The two held-out repositories
+were cloned at the named tag after the harness was frozen and were not used to design it.
+They cover the analyzer only; a kill-level held-out run is still pending.
 
 ## B. Independent re-execution oracle
 
