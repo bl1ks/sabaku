@@ -11,7 +11,7 @@ project the check copies to a scratch directory and mutates).
 
 ## What "practical" means here
 
-Eight claims. Each case is the cheapest experiment that could falsify its claim.
+Eleven claims. Each case is the cheapest experiment that could falsify its claim.
 
 | Case | Claim | Falsified by |
 | --- | --- | --- |
@@ -23,6 +23,40 @@ Eight claims. Each case is the cheapest experiment that could falsify its claim.
 | `hostile` | Messy source and unloadable mutants degrade to an honest `skipped`, never to a crash or a free pass. | A traceback, a skipped mutant counted in the score, or a mutant reported killed that never ran. |
 | `ci` | A team can gate on the exit code, the score threshold and the diff allowlist. | Exit codes that disagree with the printed score, `--diff` leaking outside its allowlist, `--report=quiet` printing. |
 | `scale` | A 2k-line project with 60 tests finishes inside a budget, and selection is worth several times its own cost. | Exceeding the budget, or a sample verdict that disagrees with the oracle. |
+| `missing` | A survivor with a witness is a demonstrated gap; an equivalent mutant is never called one. | A demonstrated row without a witness, or the `to_i + 0 -> to_i - 0` equivalent reported as demonstrated. |
+| `excess` | A redundant test is removable only after a delete-and-rerun leaves the score and every kill set unchanged. | A verified deletion whose rerun moved the score, or an order-dependent test called removable. |
+| `dogfood` | The audit runs on sabaku itself, records its cost, and never reports a prediction mismatch. | A crash, a mismatch, an unverified witness, or a run outside the case budget. |
+
+### The gap cases
+
+The three gap cases were written before `sabaku gap` existed. They are the
+smallest experiments that falsify the two claims the command makes.
+
+`missing` uses `lib/gap.rb:15` as a real gap: the test calls `fee(0.1)` and never
+asserts the product, so the witness is the call's original/mutated pair. The
+line `value.to_i + 0` is mutated to `value.to_i - 0`, which is equivalent for
+every value `to_i` returns; the case requires it to stay out of `demonstrated`.
+The case runs with `--per-line=all` so the equivalent candidate is present.
+
+`excess` plants a duplicate pair, a multiply-only test subsumed by a
+multiply-and-label test, and an ignores test that kills nothing but whose label
+mutant another test already kills. Two setup tests are needed only because
+Minitest runs them before the reader; deleting either makes the reader fail, so
+both must be refuted as `order_dependent`. The case also compares the gap
+report's score to a separate campaign's score.
+
+`dogfood` runs the audit on `lib/sabaku/kill_matrix.rb` with the 213-test core
+suite. The default `test/**/*_test.rb` glob is not usable here: it loads
+`test/e2e/fixtures/**` as tests, and a few adapter tests read
+`SABAKU_TEST_GLOB` as project input. The case records the subset it used.
+
+Measured 2026-12-08 on the dev container:
+
+| Case | Wall | Assertions | What it measured |
+| --- | --- | --- | --- |
+| `missing` | 0.4s | 10 | 21 mutants, 10 demonstrated, 3 suspected, score 38.1%, the equivalent AOR suspected |
+| `excess` | 0.4s | 18 | 4 removal-verified (duplicate, two subsumed, zero), 2 order-dependent refuted, 0 mismatches |
+| `dogfood` | 45.3s | 7 | 57 mutants, 1 demonstrated, 7 suspected, 0 verified, 5 uncertain, score 83.9% |
 
 ## The oracle
 

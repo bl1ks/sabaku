@@ -93,6 +93,34 @@ class MinitestAdapterTest < Minitest::Test
     end
   end
 
+  # Assertion counts were available on Minitest::Result and thrown away. The gap
+  # audit uses them to tell a zero-kill test that asserts nothing from one that
+  # asserts an unrelated contract, so the count has to survive the outcome.
+  def test_outcome_carries_assertion_counts
+    in_project("minitest_calc") do
+      adapter = Sabaku::Adapters::MinitestAdapter.new.preload!
+
+      one = adapter.run(["PricingTest#test_subtotal"])
+      assert one.ok
+      assert_equal 1, one.assertions
+
+      all = adapter.run(adapter.test_ids)
+      assert all.ok
+      assert_operator all.assertions, :>, 1
+    end
+  end
+
+  def test_test_location_names_the_method_that_backs_an_id
+    in_project("minitest_calc") do
+      adapter = Sabaku::Adapters::MinitestAdapter.new.preload!
+
+      path, line = adapter.test_location("PricingTest#test_subtotal")
+      assert_equal File.expand_path("test/pricing_test.rb"), path
+      assert_equal 13, line
+      assert_nil adapter.test_location("Nope#test_missing")
+    end
+  end
+
   def with_matrix_add(body)
     in_project("matrix_minitest", glob: "test/*_case.rb") do
       adapter = Sabaku::Adapters::MinitestAdapter.new

@@ -85,6 +85,32 @@ class WeakTest < Minitest::Test
                  "a test that never evaluated the expression decides nothing"
   end
 
+  # A survivor gets a witness from the dry run: the test id, the value the
+  # original produced, and the value the replacement produced. The truth of the
+  # survivor is already settled; this pair is what a reader can replay.
+  def test_report_exposes_the_first_original_mutated_pair_per_test
+    Sabaku::Weak.test_id = "T1"
+    Sabaku::Weak.evaluate(5, [["same", -> { 5 }], ["diff", -> { 6 }]])
+    Sabaku::Weak.test_id = "T2"
+    Sabaku::Weak.evaluate(5, [["diff", -> { 7 }]])
+    report = Sabaku::Weak.report
+
+    assert_equal({ test: "T1", original: "5", mutated: "6" }, report.witness(mutant("diff")))
+    assert_equal({ test: "T2", original: "5", mutated: "7" }, report.witness(mutant("diff"), "T2"))
+    assert_nil report.witness(mutant("same"))
+    assert_nil report.witness(mutant("missing"))
+  end
+
+  def test_a_raising_replacement_is_a_witness
+    Sabaku::Weak.test_id = "T1"
+    Sabaku::Weak.evaluate(5, [["boom", -> { raise "bad" }]])
+
+    witness = Sabaku::Weak.report.witness(mutant("boom"))
+    assert_equal "T1", witness[:test]
+    assert_equal "5", witness[:original]
+    assert_match(/raised RuntimeError: bad/, witness[:mutated])
+  end
+
   def test_nothing_is_recorded_without_a_test_id
     Sabaku::Weak.evaluate(5, [["k", -> { 6 }]])
     report = Sabaku::Weak.report

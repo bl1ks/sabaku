@@ -31,6 +31,7 @@ module Sabaku
         @out.puts("sabaku #{VERSION}")
         EXIT_OK
       when "run" then run_command
+      when "gap" then gap_command
       when "list" then list_command
       when "doctor" then doctor_command
       else
@@ -103,6 +104,74 @@ module Sabaku
 
       report.score_pct < threshold ? EXIT_BELOW_SCORE : EXIT_OK
     ensure
+      finish_campaign(cfg) if cfg
+    end
+
+    # The missing/excess audit. It runs the same campaign as `run` with the kill
+    # matrix on, then attaches a witness to every survivor it can and deletes the
+    # tests the matrix calls redundant. A mismatch between the dominance
+    # prediction and the deletion run is a detector bug, so it exits 2.
+    def gap_command
+      options = parse
+      return EXIT_OK unless options
+
+      cfg = build_config(options).with(kill_matrix: true)
+      Boot.env(cfg)
+      started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      sources = load_sources(cfg)
+      analyzer = Analyzer.new(sources, cfg)
+      mutants = analyzer.mutants
+      mutants = mutants.first(options[:limit]) if options[:limit]
+      if mutants.empty?
+        @err.puts("mutation: no mutants to audit (check the paths and --diff)")
+        return EXIT_OK
+      end
+
+      adapter = start_adapter
+      previous_cache = ENV["SABAKU_NO_CACHE"]
+      coverage = collect_coverage(cfg, adapter, sources, mutants)
+      if coverage.nil?
+        @err.puts("mutation: gap needs coverage-based test selection")
+        return EXIT_ERROR
+      end
+
+      coverage_map, weak = coverage
+      # The coverage pass runs the project's own tests. A test that exercises the
+      # cache must see the environment the project gave it, so the audit only
+      # disables the cache for the campaigns it owns.
+      ENV["SABAKU_NO_CACHE"] = "1"
+      runner = Runner.new(cfg, analyzer: analyzer, adapter: adapter,
+                               coverage_map: coverage_map, weak: weak)
+      results = runner.call(mutants)
+      matrix = KillMatrix.from(results, universe: coverage_map.test_ids | adapter.test_ids,
+                                        selected: runner.selections)
+      report = Gap::Detector.new(
+        config: cfg, results: results, matrix: matrix, runner: runner,
+        coverage_map: coverage_map, weak: weak, adapter: adapter, analyzer: analyzer,
+        sources: sources, mutants: mutants, assertions: @assertion_counts || {},
+        witness_mode: options[:witness] || :search,
+        verify_mode: options[:verify_excess] || :all,
+        max_witnesses: options[:max_witnesses] || 25,
+        max_deletions: options[:max_deletions] || 12,
+        started_at: started_at
+      ).call
+      emit_gap(report, cfg)
+
+      if report.summary[:errors].positive?
+        @err.puts("mutation: #{report.summary[:errors]} mutants produced no result; " \
+                  "the gap report excludes them")
+        return EXIT_ERROR
+      end
+      if report.summary[:mismatches].positive?
+        @err.puts("mutation: #{report.summary[:mismatches]} excess predictions did not " \
+                  "survive deletion; treat the detector as buggy")
+        return EXIT_ERROR
+      end
+      EXIT_OK
+    ensure
+      if defined?(previous_cache)
+        previous_cache.nil? ? ENV.delete("SABAKU_NO_CACHE") : ENV["SABAKU_NO_CACHE"] = previous_cache
+      end
       finish_campaign(cfg) if cfg
     end
 
@@ -207,6 +276,20 @@ module Sabaku
         o.on("--[no-]kill-matrix", "run every selected test against each killed mutant and report redundant tests") do |v|
           options[:kill_matrix] = v
         end
+        o.on("--witness=MODE", %w[off observed search],
+             "gap: attach witnesses from the dry run, a method trace, or generated inputs") do |v|
+          options[:witness] = v.to_sym
+        end
+        o.on("--verify-excess=MODE", %w[all dangerous none],
+             "gap: delete every redundant test, only risky ones, or none") do |v|
+          options[:verify_excess] = v.to_sym
+        end
+        o.on("--max-witnesses=N", Integer, "gap: cap the witness searches") do |v|
+          options[:max_witnesses] = v
+        end
+        o.on("--max-deletions=N", Integer, "gap: cap the deletion campaigns") do |v|
+          options[:max_deletions] = v
+        end
         o.on("--isolation=MODE", "fork or process") { |v| options[:isolation] = v.to_sym }
         o.on("--report=FORMAT", "terminal, json, quiet") { |v| options[:report] = v.to_sym }
         o.on("--output=PATH", "write the JSON report here") { |v| options[:output] = v }
@@ -294,7 +377,9 @@ module Sabaku
       return [CoverageMap.empty, nil] unless defined?(Adapters::CoverageSampler)
 
       sampler = Adapters::CoverageSampler.new(cfg, adapter, sources, mutants: mutants)
-      [sampler.call, sampler.weak_report]
+      map = sampler.call
+      @assertion_counts = sampler.assertion_counts
+      [map, sampler.weak_report]
     rescue BaselineError, BootError, TestDiscoveryError
       # Disabling selection cannot fix a broken or missing suite or a failed boot.
       raise
@@ -318,6 +403,18 @@ module Sabaku
       @out.puts("wrote #{cfg.output}") if cfg.report == :terminal
     end
 
+    def emit_gap(report, cfg)
+      case cfg.report
+      when :quiet then nil
+      when :json then @out.puts(report.to_json)
+      else @out.print(report.to_terminal)
+      end
+      return unless cfg.output
+
+      File.write(cfg.output, JSON.pretty_generate(report.to_h))
+      @out.puts("wrote #{cfg.output}") if cfg.report == :terminal
+    end
+
     def cpu_count
       File.read("/proc/cpuinfo").scan(/^processor/).size
     rescue StandardError
@@ -329,6 +426,7 @@ module Sabaku
         sabaku #{VERSION} - mutation testing for minitest
 
           sabaku run [paths]     mutate, run the covering tests, report
+          sabaku gap [paths]     attach witnesses to survivors and verify redundant tests
           sabaku list [paths]    show the mutants without running them
           sabaku doctor          report the environment
 
@@ -344,6 +442,12 @@ module Sabaku
           --[no-]weak                dry-run probes that decide uninfected survivors
           --kill-matrix              run every selected test against each killed mutant and
                                      report redundant tests (the score does not change)
+          --witness=off|observed|search
+                                     gap: how far to search for a survivor's witness
+          --verify-excess=all|dangerous|none
+                                     gap: delete redundant tests and rerun the campaign
+          --max-witnesses=N          gap: cap witness searches (default 25)
+          --max-deletions=N          gap: cap deletion campaigns (default 12)
           --env=KEY=VALUE            ENV set before the suite loads (repeatable)
           --require=PATH             require after coverage starts, before the tests
           --setup=PATH               Ruby file with boot hooks for Rails and friends

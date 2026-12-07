@@ -32,7 +32,7 @@ module Sabaku
       ProbeOutcome = Data.define(:rel_path, :evaluations, :infections, :failure)
 
       # What the probe pass learned, or nil when probes were off or none could run.
-      attr_reader :weak_report, :probe_failures
+      attr_reader :weak_report, :probe_failures, :assertion_counts
 
       def initialize(config, adapter, sources, mutants: nil)
         @config = config
@@ -42,6 +42,7 @@ module Sabaku
         @weak_enabled = !config.respond_to?(:weak) || config.weak
         @weak_report = nil
         @probe_failures = []
+        @assertion_counts = {}
       end
 
       # -> CoverageMap
@@ -83,6 +84,7 @@ module Sabaku
           rescue StandardError => e
             MinitestAdapter::Outcome.new(ok: false, failed_id: test_id, error: e)
           end
+          @assertion_counts[test_id.to_s] = outcome.assertions if outcome.respond_to?(:assertions)
           # A failing test still has valid coverage; keep sampling so the report
           # can name every test that has to be fixed.
           failures << [test_id, outcome] unless outcome.ok?

@@ -14,10 +14,10 @@ themselves run on the host.
 | Command | What it covers |
 | --- | --- |
 | `./bin/check` | Unit and e2e on minitest 6 and minitest 5, a campaign through the built gem, the four formal regressions |
-| `./bin/practical` | The eight acceptance cases in `harness/` |
+| `./bin/practical` | The eleven acceptance cases in `harness/` |
 | `./bin/formal` | Lean proofs, the Lean/Ruby replay, the Quint model at six steps. It runs `lake` and `quint` on the host, not in the container |
 | `./bin/check-rails` | Rails on SQLite and MySQL, against a throwaway `mysql:8.4` container |
-| `./bin/audit` | The discovery devices: corpus invariants, native re-execution oracle, metamorphic suite |
+| `./bin/audit` | The discovery devices: corpus invariants, native re-execution oracle, metamorphic suite, gap fault oracle, real-bug revert benchmark |
 
 `bin/rt` needs its image once: `docker build -f docker/Dockerfile -t sabaku:dev .`.
 `bin/check-rails` needs the Rails image first:
@@ -68,7 +68,8 @@ because a warm cache hides a runner regression.
 ```
 bin/            rt (the container runner), check, practical, formal, check-rails
 lib/sabaku/     the engine: config, source, mutant, analyzer, aridity, operators/, weak,
-                coverage_map, test_selection, adapters/minitest, runner, report, cache, cli
+                coverage_map, test_selection, adapters/minitest, runner, report, cache, cli,
+                gap/
 test/           core, adapters, cli, e2e; small projects under test/**/fixtures
 fixture/        projects the tests and the docs run against
 example/        the teaching project. Run it, then read its README

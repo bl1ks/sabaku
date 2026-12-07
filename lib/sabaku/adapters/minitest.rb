@@ -33,9 +33,10 @@ module Sabaku
     # `klass.new(method).run` is silent and returns the Result, so the subset
     # runner is just: run each instance, inspect `failures`.
     class MinitestAdapter
-      Outcome = Data.define(:ok, :failed_id, :error) do
-        def initialize(ok:, failed_id: nil, error: nil)
-          super(ok: ok ? true : false, failed_id: failed_id, error: error)
+      Outcome = Data.define(:ok, :failed_id, :error, :assertions) do
+        def initialize(ok:, failed_id: nil, error: nil, assertions: 0)
+          super(ok: ok ? true : false, failed_id: failed_id, error: error,
+                assertions: Integer(assertions))
         end
 
         def ok?
@@ -51,8 +52,14 @@ module Sabaku
         def killed? = !failed_ids.empty?
       end
 
-      Failure = Data.define(:error)
-      private_constant :Failure
+      TestRun = Data.define(:failed, :error, :assertions) do
+        def initialize(failed:, error: nil, assertions: 0)
+          super(failed: failed ? true : false, error: error, assertions: Integer(assertions))
+        end
+
+        def failed? = failed
+      end
+      private_constant :TestRun
 
       # The default suite shape: the app's own tests, plus the tests a packwerk
       # package keeps beside its code, including nested packages. Rails' runner walks
@@ -132,13 +139,17 @@ module Sabaku
       def run(ids)
         ensure_preloaded!
 
+        total = 0
         Array(ids).each do |raw_id|
           id = raw_id.to_s
-          failure = run_one(id)
-          return Outcome.new(ok: false, failed_id: id, error: failure.error) if failure
+          ran = run_one(id)
+          total += ran.assertions
+          if ran.failed?
+            return Outcome.new(ok: false, failed_id: id, error: ran.error, assertions: total)
+          end
         end
 
-        Outcome.new(ok: true, failed_id: nil, error: nil)
+        Outcome.new(ok: true, failed_id: nil, error: nil, assertions: total)
       end
 
       # Every id runs, whatever the earlier ones did. `run` and `sweep` share `run_one`, so the
@@ -146,11 +157,24 @@ module Sabaku
       def sweep(ids)
         ensure_preloaded!
 
-        Sweep.new(failed_ids: Array(ids).map(&:to_s).select { |id| run_one(id) })
+        Sweep.new(failed_ids: Array(ids).map(&:to_s).select { |id| run_one(id).failed? })
       end
 
       def preloaded?
         @preloaded
+      end
+
+      # [absolute path, line] of the method that backs a test id. The gap audit reads
+      # the method's source to tell a narrow `assert_raises(Error, /message/)` from a
+      # broad one; an unknown id has no location.
+      def test_location(id)
+        pair = @id_to_pair && @id_to_pair[id.to_s]
+        return nil unless pair
+
+        klass, method_name = pair
+        klass.instance_method(method_name).source_location
+      rescue NameError
+        nil
       end
 
       # The files this adapter will load, discovered without loading anything. The
@@ -203,12 +227,13 @@ module Sabaku
         raise Sabaku::Error, "minitest adapter used before #preload!"
       end
 
-      # -> Failure, or nil. A Failure carries an Exception only for an unexpected error; an
-      # assertion failure leaves the error nil.
+      # -> TestRun. The error is set only for an unexpected exception; an assertion
+      # failure leaves it nil. Assertions are counted whether the test passed or not.
       def run_one(id)
         pair = @id_to_pair[id]
         unless pair
-          return Failure.new(error: Sabaku::Error.new("unknown minitest test id #{id.inspect}"))
+          return TestRun.new(failed: true,
+                             error: Sabaku::Error.new("unknown minitest test id #{id.inspect}"))
         end
 
         klass, method_name = pair
@@ -216,14 +241,17 @@ module Sabaku
         # result records failures that the parent instance never sees.
         begin
           result = klass.new(method_name).run
-          return nil if result.passed? || result.skipped?
+          assertions = result.respond_to?(:assertions) ? result.assertions : 0
+          return TestRun.new(failed: false, assertions: assertions) if result.passed? || result.skipped?
 
           failure = result.failures.first
           # An assertion failure is identified by failed_id; only an unexpected
           # exception carries an Exception worth reporting separately.
-          Failure.new(error: failure.is_a?(::Minitest::UnexpectedError) ? failure.error : nil)
+          TestRun.new(failed: true,
+                      error: failure.is_a?(::Minitest::UnexpectedError) ? failure.error : nil,
+                      assertions: assertions)
         rescue Exception => e # rubocop:disable Lint/RescueException
-          Failure.new(error: e)
+          TestRun.new(failed: true, error: e)
         end
       end
 

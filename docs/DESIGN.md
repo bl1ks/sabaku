@@ -134,6 +134,7 @@ Weak.instrument(source, mutants)  # -> [probed_text, Array[Probe]] | nil
 Weak.apply(text, probes)          # splices the probe calls into text
 Weak.report                       # -> Report(seen:, infected:)
 Report#decision(mutant, selected_ids) -> :not_infected | :infected | :unknown
+Report#witness(mutant, test = nil) -> {test:, original:, mutated:} | nil
 ```
 
 A probe wraps one expression and every mutant of that expression:
@@ -145,7 +146,8 @@ A probe wraps one expression and every mutant of that expression:
 `evaluate` returns the original value, so the pass cannot change behaviour. It records `seen`
 for every selected test that evaluated the expression and `infected` for every form whose value
 differed or raised. `:unknown` means the probe is missing or a selected test never evaluated the
-expression, and the mutant must run.
+expression, and the mutant must run. `witness` keeps the first original/mutated pair a test
+observed; the gap audit uses it as a `:weak` witness.
 
 Only pure expressions are probed: literals, local and ivar reads, `self`, constants,
 parenthesised pure expressions, and binary or logical nodes of those. A method call on a local
@@ -185,7 +187,9 @@ adapter.preload!        -> void          # loads the project's tests into this p
 adapter.test_ids        -> Array[String] # stable ids, minitest native
 adapter.run(ids)        -> Outcome       # runs those ids only, in this process
 adapter.sweep(ids)      -> Sweep         # runs every id, whatever the earlier ones did
-Outcome = Data.define(:ok, :failed_id, :error)   # ok: Boolean, error: Exception | nil
+adapter.test_location(id) -> [String, Integer] | nil  # [absolute path, line]
+Outcome = Data.define(:ok, :failed_id, :error, :assertions)
+# ok: Boolean, error: Exception | nil, assertions: Integer, summed over the ids that ran
 Sweep = Data.define(:failed_ids)                 # every id that failed, in the given order
 ```
 
@@ -271,6 +275,98 @@ noticed the change (`:not_detected`) or no test ever saw one (`:not_infected`); 
 them so the number and the explanation cannot disagree. `uncovered`, `error` and `skipped` are
 reported separately and never enter the denominator.
 
+## The gap audit
+
+`sabaku gap` is a second reading of a finished campaign, not a second campaign shape. It runs
+the same `Runner` with `kill_matrix: true`, then asks two questions the score cannot:
+
+1. Is a survivor a missing test that can be demonstrated?
+2. Is a redundant test safe to delete?
+
+The command never writes a `Result`, never adds a mutant and never changes the score. It is a
+separate verb, so an existing `--kill-matrix` verdict keeps its meaning.
+
+```ruby
+# lib/sabaku/gap.rb
+Witness = Data.define(:kind, :test, :input, :original, :mutated)
+# kind: :weak | :trace | :generated
+
+Missing = Data.define(:mutant, :witness, :reason, :witness_verified)
+# demonstrated? is !witness.nil?. reason: :no_witness | :equivalent_suspect | :uncovered_gap
+# witness_verified is false only for an audit fault; a normal witness is true by construction.
+
+Excess = Data.define(:test, :kind, :kills, :tested, :by, :assertions, :broad_raise,
+                     :prediction, :verification, :reason, :details)
+# kind: :duplicate | :subsumed | :zero
+# prediction: :removable | :risky
+# verification: :verified | :refuted | :skipped
+
+Uncertain = Data.define(:kind, :subject, :reason, :detail)
+# kind: :uncovered | :unmeasured | :incomplete | :order_dependent |
+#       :equivalent_suspect | :aridity | :aridity_count
+
+Report = Data.define(:score, :mutants, :missing, :excess, :uncertain, :summary, :wall_ms)
+```
+
+`Gap::Detector` consumes the campaign's `results`, `KillMatrix`, `CoverageMap`,
+`Weak::Report`, adapter, analyzer, sources and mutants. It returns the same `score` the
+campaign computed. `wall_ms` starts before the coverage pass, so it is the command's cost,
+not only the report-building time.
+
+### Witnesses
+
+A witness is only returned after both sides ran:
+
+1. `weak` reuses the dry run's values. `Weak::Report#witness(mutant)` returns the first test
+   that evaluated the changed expression and the original/mutated pair. This is the cheapest
+   source and is available only for the pure expressions the dry run probes.
+2. `trace` runs the selected tests twice in forked children, once as loaded and once with the
+   mutation spliced in. A `TracePoint` records every call to the method that contains the
+   mutant, its arguments and its return value. A difference is a witness. This is the source
+   for a test that calls the code and never asserts on the value.
+3. `generated` runs a bounded search over literals the project's own tests already use, plus
+   a small boundary set (`:unknown`, `nil`, `true`, `false`). It constructs the receiver
+   from the constructor's parameters, calls the enclosing method, and compares return values
+   and exceptions. `GeneratedProbe::MAX_ATTEMPTS` and the campaign timeout bound it. This is
+   the source for a branch no selected test reaches.
+
+The witness search runs for survivors and for `uncovered` mutants. An uncovered mutant can
+still be a demonstrated missing test; it stays out of the score either way. A survivor with
+no witness is `suspected`. A survivor the weak pass classified `:not_infected` is an
+`equivalent_suspect`. If no source distinguishes the two sides, the detector does not claim
+the test is missing.
+
+### Deletion verification
+
+For each `duplicate`, `subsumed` or `zero` test, `Gap::DeletionVerifier`:
+
+1. Removes the test from the adapter and from every `CoverageMap` entry.
+2. Runs the remaining suite with no mutation in a child. If it fails, the test is
+   `order_dependent` and the deletion campaign is not spent.
+3. Otherwise reruns the campaign with the same weak report, analyzer, mutants and config,
+   but with the test absent.
+4. Compares the score, the status of every mutant that was counted before, and every
+   remaining test's kill set. All three must be unchanged for `:verified`.
+
+A `:refuted` row whose reason is not `order_dependent` is a detector mismatch. The command
+reports it and exits `2`. An `:order_dependent` refutation is a property of the suite; it is
+listed under `uncertain` and never under removable.
+
+`--verify-excess=all` verifies every candidate up to `--max-deletions`. `dangerous` verifies
+only zero-kill tests with a positive assertion count or a broad `assert_raises` (one argument,
+no message or regexp). `none` predicts without deleting. The default is `all`; the terminal
+report caps each list at 20 rows and the JSON carries every row.
+
+Deletion verification runs the suite and the campaign in forked children. On a platform
+without `fork` it reports `:skipped` with `:unsupported`; it never turns "could not check"
+into "safe to delete".
+
+### Detector faults
+
+`SABAKU_GAP_FAULT` loads one of `drop-killer`, `ignore-branch` or `wrong-witness` into the
+detector. A normal campaign leaves it unset. `./bin/audit gap` proves that each fault turns
+its named check red; the pre-registration is `harness/audit/GAP-ORACLE.md`.
+
 ## The dry run (coverage, then probes)
 
 `CoverageSampler#call` owns both passes, in this order, in the parent:
@@ -279,6 +375,9 @@ reported separately and never enter the denominator.
    `after_boot` hook. Coverage must start before the project loads.
 2. Every test runs once, in process, and its newly-hit target lines are recorded in a
    `CoverageMap`. A red suite fails the run before any mutant is spent (unless `--no-baseline`).
+   The same run records `CoverageSampler#assertion_counts`, one assertion total per test id;
+   the gap audit reads it to tell a zero-kill test that asserts nothing from one that asserts
+   an unrelated contract.
 3. The weak pass reloads probe-instrumented copies of the target files over the originals, then
    runs only the tests the runner can select for a probe-eligible mutant. `Weak.test_id` is set
    to the running test so every probe attributes its evaluation. A probe that cannot be installed

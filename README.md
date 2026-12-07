@@ -35,6 +35,9 @@ sabaku run
 # only mutate the lines in a diff
 sabaku run --diff=changed_lines.json
 
+# attach witnesses to survivors and verify redundant tests by deletion
+sabaku gap
+
 # what would run, without running it
 sabaku list
 
@@ -95,6 +98,10 @@ tier has no test at all: the suite only exercises the ten-item tier.
 | `--[no-]coverage` | on | test selection; `--no-coverage` runs the whole suite per mutant |
 | `--[no-]weak` | on | probe mutants that share a file and selected tests to decide uninfected survivors |
 | `--[no-]kill-matrix` | off | run every selected test against each killed mutant and report redundant tests; the score does not change |
+| `--witness=MODE` | `search` | gap: attach a survivor's witness from the dry run, a method trace, or generated inputs |
+| `--verify-excess=MODE` | `all` | gap: delete every redundant test, only risky zero-kill tests, or none |
+| `--max-witnesses=N` | `25` | gap: cap the witness searches |
+| `--max-deletions=N` | `12` | gap: cap the deletion campaigns |
 | `--isolation=fork\|process` | `fork` | reload a preloaded suite, or boot a fresh process |
 | `--report=terminal\|json\|quiet` | `terminal` | output |
 | `--output=PATH` | none | write the JSON report |
@@ -191,6 +198,55 @@ use separate cache entries, so a verified run does not reuse unverified kills.
 A mutant id is `sha1(path, scope, AST path, operator, replacement)`. It can remain unchanged
 when a method moves. A stable id does not imply a cache hit. The verdict also depends on the
 mutated file contents, the suite, and other campaign inputs.
+
+### Gap report
+
+`--kill-matrix` answers "which tests are redundant?" with a dominance argument over the kill
+graph. `sabaku gap` turns that argument into evidence and adds the other half of the audit:
+
+```sh
+sabaku gap lib/pricing.rb
+sabaku gap --witness=observed --verify-excess=dangerous
+```
+
+The command runs a campaign with the kill matrix on, then:
+
+- For every survivor, it looks for a witness that makes the original and the mutant disagree.
+  The dry run supplies one when a selected test evaluated a changed value. A forked trace
+  supplies the method arguments and return values when a test calls the method but never
+  asserts. A bounded search over the literals the tests already use supplies one for a branch
+  no test reaches. A survivor with a verified witness is `demonstrated`. A survivor without
+  one is `suspected`; when the weak pass saw no changed value it is an `equivalent_suspect`.
+- For every `duplicate`, `subsumed`, or `zero` test, it deletes the test, reruns the same
+  campaign, and compares the score and every remaining test's kill set. Only an unchanged
+  result is `removable-verified`. A deletion that makes the suite fail is `order_dependent`
+  and is never called removable.
+- The report has `demonstrated`, `suspected`, `removable-verified`, and `uncertain` lists.
+  Uncovered lines, aridity-pruned sites, incomplete kill rows, equivalent suspects and
+  order-dependent tests live in `uncertain`; none of them enters the score.
+
+The score is the campaign's score. The gap command never changes a `Result`, never adds a
+mutant, and never counts a witness as a kill. If a dominance prediction is refuted by a
+deletion for a reason other than order dependence, the command exits `2`, because the
+detector, not the suite, is wrong.
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `--witness=off\|observed\|search` | `search` | how far to look for a survivor witness |
+| `--verify-excess=all\|dangerous\|none` | `all` | delete every redundant test, only risky zero-kill tests, or none |
+| `--max-witnesses=N` | `25` | cap the witness searches |
+| `--max-deletions=N` | `12` | cap the deletion campaigns |
+
+The normal `run` default stays `--per-line=1`. A gap audit is worth the extra depth on a small
+target: `--per-line=all` found 23 demonstrated and 20 suspected claims on
+`fixture/minitest_calc` (183 mutants, 0.9s) against 4 demonstrated and 1 suspected at
+`--per-line=1` (14 mutants, 0.13s). An existing `--kill-matrix` verdict keeps its meaning;
+`gap` is a separate verb.
+
+On `fixture/minitest_calc`, the three covered real gaps are demonstrated with generated
+witnesses, the free-gift survivor on an uncovered line is demonstrated from that line, and
+the empty-cart guard stays suspected. The measured fixtures are in `harness/README.md`. The
+fault oracle and the real-bug revert benchmark are in `harness/audit/README.md`.
 
 ## What it does, in five stages
 

@@ -166,6 +166,57 @@ the manifest exists because of it.
 A BROKEN row exits 1. A BOUNDARY row is the documented limit of the id, not a defect; it is
 reported so a future change that turns the boundary into a count change is visible.
 
+## E. Gap detector oracle
+
+`./bin/audit gap` is the fault-injection device for the missing/excess detector. The
+pre-registration is `harness/audit/GAP-ORACLE.md`: the clean missing and excess fixtures
+must be green, and each injected fault must turn its named check red.
+
+| Fault | Injected defect | Detector |
+| --- | --- | --- |
+| F9 | `drop-killer`: a test that really kills is predicted zero-kill | the deletion verifier refutes it with a non-order reason and the command exits 2 |
+| F10 | `ignore-branch`: a survivor with no witness is demonstrated anyway | the equivalent AOR mutant appears in `demonstrated` |
+| F11 | `wrong-witness`: the witness values are swapped | `witness_verification_failures` is positive |
+
+Measured 2026-12-08: clean missing and excess green, 3/3 faults detected, 14/14 checks, 0
+false red, about 1.3 s. This is the guard that keeps the detector's two claims honest.
+
+## F. Real-bug revert benchmark
+
+`./bin/audit revert` applies one behavioral revert at a time to the pinned micromachine
+snapshot in `harness/audit/fixtures/revert/micromachine/`, deletes only the regression test
+the revert makes false, confirms the remaining suite is green, and asks the gap detector for
+a demonstrated claim on the reverted method.
+
+The snapshot is upstream `soveran/micromachine` at
+`9040d037f743b2f050e7d0d5498d88cc1b86478f`. The project's cutest tests are mapped to
+minitest by `test/cutest_shim.rb`; the assertions and the library are unchanged. `SOURCE.md`
+names the three upstream fixes.
+
+Measured 2026-12-08 with `--per-line=all`:
+
+| Revert | Upstream | Expected lines | Demonstrated | Hit |
+| --- | --- | --- | --- | --- |
+| predicates return booleans | `19e7d17` | 22-26, 33-37 | 1 (caller line) | miss |
+| `trigger!` raises | `b792152` | 26-28 | 2 | hit |
+| invalid event error | `589cc41` | 30-32 | 1 (caller line) | miss |
+
+Recall 1/3, precision 2/4 as a lower bound, 4.8 s. The two misses are contract-only
+reverts: the remaining tests assert truthiness, so no mutant of the reverted method changes
+a covered input while keeping the suite green. The detector puts those claims on a caller
+line, not on the contract method, and does not claim the type gap. This is a measured limit,
+not a hidden pass.
+
+The benchmark is a report, not a gate. Grow it to five to ten pinned fixes from two projects
+before using recall as a release threshold.
+
+## Where to run what
+
+`harness/audit/RECOMMENDATION.md` maps the measured costs to a per-commit, nightly and
+release-candidate split. The short version: A, B, the self-test and E are the core; C and F
+are nightly; D is cheap enough to keep in the fast loop; held-out runs belong to the
+release checklist.
+
 ## Rules
 
 - An invariant may be tightened at any time. Loosening one needs an entry here naming the

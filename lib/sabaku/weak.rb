@@ -19,15 +19,21 @@ module Sabaku
     OPERATORS = %i[aor ror lcr].freeze
 
     # What one dry run learned. `seen` holds ids of tests that evaluated the
-    # expression, `infected` those that saw a different value.
+    # expression, `infected` those that saw a different value, and `values`
+    # keeps the first original/mutated pair a test observed. The pair is the
+    # witness the gap report attaches to a survivor: the test reached the
+    # expression, the value changed, and the test still passed.
     class Report
       EMPTY = Set.new.freeze
 
-      attr_reader :seen, :infected
+      attr_reader :seen, :infected, :values
 
-      def initialize(seen: {}, infected: {})
+      def initialize(seen: {}, infected: {}, values: {})
         @seen = seen.transform_values { |tests| Set.new(tests.keys).freeze }.freeze
         @infected = infected.transform_values { |tests| Set.new(tests.keys).freeze }.freeze
+        @values = values.transform_values do |tests|
+          tests.to_h { |test, pair| [test.to_s, pair.freeze] }.freeze
+        end.freeze
       end
 
       # :not_infected  every selected test evaluated the expression, none saw a change
@@ -42,6 +48,17 @@ module Sabaku
 
         hits = @infected[mutant.id] || EMPTY
         ids.any? { |id| hits.include?(id) } ? :infected : :not_infected
+      end
+
+      # -> {test:, original:, mutated:} | nil. A test that saw a different value
+      # is a witness even when its assertion did not name the value.
+      def witness(mutant, test = nil)
+        pairs = @values[mutant.id]
+        return nil if pairs.nil? || pairs.empty?
+
+        id = (test && pairs.key?(test.to_s)) ? test.to_s : pairs.keys.min
+        pair = pairs[id]
+        { test: id, original: pair[:original], mutated: pair[:mutated] }
       end
     end
 
@@ -58,10 +75,15 @@ module Sabaku
         @infections ||= {}
       end
 
+      def values
+        @values ||= {}
+      end
+
       def reset!
         @test_id = nil
         @evaluations = {}
         @infections = {}
+        @values = {}
       end
 
       # Injected into the project: return the original value, record whether this test
@@ -75,17 +97,21 @@ module Sabaku
           (evaluations[key] ||= {})[test] = true
           begin
             mutated = form.call
-          rescue StandardError
+          rescue StandardError => e
             (infections[key] ||= {})[test] = true
+            record_value(key, test, original, "raised #{e.class}: #{e.message}")
           else
-            (infections[key] ||= {})[test] = true unless original.eql?(mutated)
+            unless original.eql?(mutated)
+              (infections[key] ||= {})[test] = true
+              record_value(key, test, original, mutated)
+            end
           end
         end
         original
       end
 
       def report
-        Report.new(seen: evaluations, infected: infections)
+        Report.new(seen: evaluations, infected: infections, values: values)
       end
 
       # -> Array[Probe], one per expression. Mutants that replace the same expression
@@ -144,6 +170,22 @@ module Sabaku
         when :lcr then logical_pure?(node) || binary_pure?(node)
         else false
         end
+      end
+
+      # inspect is user code and can raise or allocate a huge string. A witness is
+      # evidence, not an API: keep a short, printable pair and never let a broken
+      # inspect turn a survivor into an error.
+      def record_value(key, test, original, mutated)
+        pair = { original: safe_inspect(original), mutated: safe_inspect(mutated) }
+        (values[key] ||= {})[test] ||= pair
+      end
+
+      def safe_inspect(value)
+        text = value.inspect
+        text = text.encode(Encoding::UTF_8, invalid: :replace, undef: :replace)
+        text.length > 160 ? "#{text[0, 157]}..." : text
+      rescue StandardError
+        "#<#{value.class}>"
       end
 
       def binary_pure?(node)

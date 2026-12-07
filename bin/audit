@@ -5,13 +5,15 @@ set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 
 usage() {
-  echo "usage: bin/audit <corpus|oracle|coverage|metamorphic|mutant|self-test> [options]" >&2
+  echo "usage: bin/audit <corpus|oracle|coverage|metamorphic|mutant|self-test|gap|revert> [options]" >&2
   echo "  corpus [--corpus=DIR] [--limit=N] [--reparse=N]" >&2
   echo "  oracle [PROJECT] [SAMPLE_PER_OPERATOR]" >&2
   echo "  coverage [PROJECT]" >&2
   echo "  metamorphic [FILE]" >&2
   echo "  mutant" >&2
   echo "  self-test" >&2
+  echo "  gap" >&2
+  echo "  revert" >&2
 }
 
 command=${1:-corpus}
@@ -22,6 +24,8 @@ case "$command" in
   oracle) exec "$root/bin/rt" ruby -Ilib harness/audit/oracle.rb "$@" ;;
   coverage) exec "$root/bin/rt" ruby -Ilib harness/audit/coverage.rb "$@" ;;
   self-test) exec "$root/bin/rt" ruby -Ilib harness/audit/self_test.rb "$@" ;;
+  gap) exec "$root/bin/rt" ruby -Ilib harness/audit/gap_self_test.rb "$@" ;;
+  revert) exec "$root/bin/rt" ruby -Ilib harness/audit/revert_bench.rb "$@" ;;
   metamorphic) exec "$root/bin/rt" ruby -Ilib harness/audit/metamorphic.rb "$@" ;;
   mutant)
     # mutant and mutant-minitest live in a throwaway GEM_HOME; the dev image has
