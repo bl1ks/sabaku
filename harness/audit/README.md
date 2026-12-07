@@ -71,10 +71,12 @@ Measured: `fixture/minitest_calc` 35 sampled, `harness/cases/grading/project` 38
 
 `./bin/audit coverage` checks the other half of B. It calls `CoverageSampler` once, then runs
 each test alone in a fresh process with Ruby's stdlib `Coverage` and compares the test set for
-every target line. On `fixture/minitest_calc`: 6 tests, 54 lines, 13 differing lines, all 13
-are hit while the test files load (class, module, `def`, constant and `attr_reader` lines) and
-therefore have no per-test owner by design; 0 unclassified. A line that differs for any other
-reason exits 1.
+every target line. The project is the argument; every `lib/**/*.rb` is a target.
+
+Measured 2026-12-08 on three projects (calc, grading, selection): 61 tests, 16 target files,
+160 differing lines, all 160 hit while the test files load (class, module, `def`, constant and
+`attr_reader` lines) and therefore without a per-test owner by design; 0 unclassified. A line
+that differs for any other reason exits 1.
 
 ## C. Differential oracle against the mutant gem
 
