@@ -82,6 +82,12 @@ Held-out kill run: `minitest/minitest` v6.1.0 (`224245d`), target
 `lib/minitest/path_expander.rb`, native test `test/minitest/test_path_expander.rb`. 770
 mutants, 26 sampled, 22 killed and 4 survived by native rerun, 0 disagreements.
 
+`harness/audit/fixtures/coverage_edges/` covers boot, endless method, autoload, `prepend`,
+thread, `fork`, `eval` and `ensure`. Measured: 8 tests, 9 targets, 30 differing lines, all
+load-time, 0 unclassified. The fork and eval child work is not returned by Ruby Coverage in
+either measurement, so this fixture shows that the two measurements agree, not that child
+work is attributed to a test.
+
 `./bin/audit coverage` checks the other half of B. It calls `CoverageSampler` once, then runs
 each test alone in a fresh process with Ruby's stdlib `Coverage` and compares the test set for
 every target line. The project is the argument; every `lib/**/*.rb` is a target.
