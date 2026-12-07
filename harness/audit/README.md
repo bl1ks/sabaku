@@ -61,8 +61,8 @@ disagreement is written to `tmp/audit/oracle-<project>.json`; the command exits 
 one remains. `uncovered`, `timeout`, `error` and `skipped` rows are outside the sample
 because they are not a killed/survived claim.
 
-Measured: `fixture/minitest_calc` 18 sampled, `harness/cases/grading/project` 38 sampled,
-`harness/cases/selection/project` 40 sampled, 0 disagreements.
+Measured: `fixture/minitest_calc` 35 sampled, `harness/cases/grading/project` 38 sampled,
+`harness/cases/selection/project` 40 sampled, 113 total, 0 disagreements.
 
 `./bin/audit coverage` checks the other half of B. It calls `CoverageSampler` once, then runs
 each test alone in a fresh process with Ruby's stdlib `Coverage` and compares the test set for

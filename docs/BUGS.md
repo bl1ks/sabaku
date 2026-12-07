@@ -21,21 +21,18 @@ Prism 1.5.3, minitest 6.1.0 and 5.25.4). `./bin/formal` runs on the host.
 | `./bin/check` | green | minitest 6: 325 unit, 15 e2e; minitest 5: 325 unit, 15 e2e; packaged gem campaign ok; 4 formal regressions FIXED | 86 s |
 | `./bin/practical` | green | 8/8 cases, 279 assertions | 141 s |
 | `./bin/formal` | green | Lean build, replay 329 ok / 0 mismatch, Quint typecheck, runner and matrix at 6 steps, every fault variant violates | 803 s |
-| `./bin/check-rails` | pending | | |
+| `./bin/check-rails` | not run at baseline; final run green | SQLite, Sorbet+Packwerk, MySQL | 15 s |
 
 ## Open
 
-| Item | Severity | Area | Summary |
-| --- | --- | --- | --- |
-| BUG-001 | P0 | analyzer | Two mutation sites with the same coordinate tuple collapse to one id, so the second site is silently dropped (fixed) |
-| BUG-002 | P0 | source | A syntax error after an invalid UTF-8 byte in a comment raised `ArgumentError` instead of `Sabaku::Error` (fixed) |
+None. No unresolved P0 or P1 remains at the end of the campaign.
 
 ## Fixed
 
 | Item | Severity | Area | Summary | Commit |
 | --- | --- | --- | --- | --- |
 | BUG-001 | P0 | analyzer | Repeated lexical scopes now carry an occurrence suffix, so their mutant ids stay distinct | 9398cda |
-| BUG-002 | P0 | source | The parse-error line count works on bytes, so invalid comment bytes cannot raise during error reporting | this commit |
+| BUG-002 | P0 | source | The parse-error line count works on bytes, so invalid comment bytes cannot raise during error reporting | 8ab7ab1 |
 
 ## BUG-001: repeated scopes make two sites share a mutant id
 
@@ -126,3 +123,37 @@ non-UTF-8 comments in the corpus.
 **Regression test.** `test/core/source_test.rb#test_parse_error_after_invalid_utf8_comment_raises_sabaku_error`.
 On the parent commit it fails with the `ArgumentError`; after the fix it asserts the
 `Sabaku::Error` names `bad.rb:2`.
+
+## Final verification
+
+HEAD `420cd60` (the harness commits after it do not change `lib/`). Every gate was rerun
+after both fixes.
+
+| Gate | Result | Counts | Wall |
+| --- | --- | --- | --- |
+| `./bin/check` | green | minitest 6: 327 unit / 4,124 assertions, 15 e2e; minitest 5: 327 unit / 4,053 assertions, 15 e2e; packaged gem campaign ok; 4 formal regressions FIXED | 89 s |
+| `./bin/practical` | green | 8/8 cases | 126 s |
+| `./bin/formal` | green | replay 329 ok / 0 mismatch; Quint typecheck; runner and matrix at 6 steps; every fault variant violates | 804 s |
+| `./bin/check-rails` | green | SQLite, Sorbet+Packwerk, MySQL e2e | 15 s |
+| `./bin/audit corpus` | green | 962 files, 7,623 mutants, 0 violations | 3 s |
+| `./bin/audit corpus --corpus=/usr/local/lib/ruby/3.4.0 --limit=150` | green | 150 files, 69,560 mutants, 0 violations | 110 s |
+| `./bin/audit corpus --corpus=/usr/local/lib/ruby/gems/3.4.0/gems --glob='**/*.rb' --limit=120` | green | 120 files, 59,850 mutants, 0 violations | 79 s |
+| `./bin/audit oracle` (three projects) | green | 113 sampled mutants, 0 disagreements | ~60 s each |
+| `./bin/audit coverage` | green | 6 tests, 54 lines, 13 load-time differences, 0 unclassified | <5 s |
+| `./bin/audit mutant` | green | 108 alive gem mutations, 6 sabaku equivalents, 6 agree, 0 disagreements | ~25 s |
+| `./bin/audit metamorphic` | green | 5 relations, 4 HOLDS, 1 BOUNDARY | <1 s |
+| campaign matrix | green | jobs 1/2/4/8, fork/process, minitest 5/6, cold/warm: 0 status differences, 0 leftover Ruby processes | 2.4 s to 30.3 s per run |
+
+## Remaining unknowns
+
+- The coverage oracle's 13 differing lines are load-time lines. `docs/DESIGN.md` and the
+  README already exclude them from per-test attribution; no scored mutant anchors on one in
+  the calc fixture. A file that puts a mutatable expression on a load-time line remains a
+  documented limit, not a measured pass.
+- The mutant differential checks only the direction the gem's CLI exposes: its alive set
+  (6 matched, 6 agree). The gem does not name killed mutations, so a sabaku kill that the gem
+  would leave alive is covered by the native oracle (device B), not by the gem comparison.
+- `bin/audit` is manual. The CI decision is: `check` and `practical` per commit; `formal`,
+  the audit corpus, the stdlib/gem samples and `check-rails` nightly.
+- P2 (performance, UX, documentation) is out of scope by the product decision; it is not
+  claimed green.
