@@ -1,0 +1,6 @@
+# Redmine's CI uses the same SQLite test database for its sqlite3 matrix leg.
+# A file per campaign keeps the measurement self-contained; children copy the
+# parent's file at fork time, see redmine.rb.
+test:
+  adapter: sqlite3
+  database: db/test.sqlite3
