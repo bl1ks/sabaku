@@ -80,6 +80,121 @@ number in the output and the exit code cannot disagree.
 A survivor names a line and the rewrite that survived. Line 25 above says the five-item volume
 tier has no test at all: the suite only exercises the ten-item tier.
 
+### Agent report
+
+`--report=agent` is a machine contract for a coding agent that has to decide three things:
+whether this run can be trusted, which test to add next, and what changed since the last run.
+It is opt-in. The terminal summary and the historical `--report=json` shape do not change.
+
+```sh
+sabaku run --report=agent --output=mutation.agent.json
+```
+
+One command emits one JSON document. The same envelope covers `list` and `gap`; `command`
+names which one. Every list is an object with `items`, `total`, and `truncated`, and arrays
+are sorted, so a consumer never has to guess whether a short list is complete. The schema is
+[schema/agent.schema.json](schema/agent.schema.json).
+
+```json
+{
+  "schema_version": "sabaku.agent/v1",
+  "command": "run",
+  "sabaku_version": "0.1.0",
+  "exit_code": 0,
+  "status": "partial",
+  "score": { "value_pct": 75.0, "killed": 3, "denominator": 4, "measured": true },
+  "summary": {
+    "mutants": 5, "mutants_total": 5, "measured": 4, "killed": 3,
+    "survived": 1, "timeout": 0, "uncovered": 1, "error": 0,
+    "skipped": 0, "not_measured": 1, "truncated": false
+  },
+  "measurement": { "executed": 4, "cached": 0, "probe": 0, "not_run": 1, "errored": 0 },
+  "gaps": {
+    "items": [
+      {
+        "id": "c6e54324b8d09f97",
+        "status": "survived",
+        "measurement": "executed",
+        "path": "lib/pricing.rb",
+        "line": 22,
+        "column": 6,
+        "operator": "aor",
+        "node": "CallNode",
+        "original": "subtotal - discount",
+        "replacement": "subtotal % discount",
+        "reason": "not_detected",
+        "failed_test": null,
+        "tests_run": ["PricingTest#test_total_above_the_bulk_threshold_is_cheaper"],
+        "tests_passed": ["PricingTest#test_total_above_the_bulk_threshold_is_cheaper"]
+      },
+      {
+        "id": "e276097b8b0aa10b",
+        "status": "uncovered",
+        "measurement": "not_run",
+        "path": "lib/pricing.rb",
+        "line": 30,
+        "column": 6,
+        "operator": "ror",
+        "node": "CallNode",
+        "original": "total < FREE_SHIPPING",
+        "replacement": "false",
+        "reason": null,
+        "failed_test": null,
+        "tests_run": [],
+        "tests_passed": []
+      }
+    ],
+    "total": 2,
+    "truncated": false
+  },
+  "previous": { "available": false, "reason": "no_previous_run" }
+}
+```
+
+What the fields settle:
+
+- `status` is `measured`, `partial`, `not_measured`, or `failed`. `partial` means the campaign
+  ran but at least one mutant was not measured; `failed` means a mutant produced no result.
+- `score.value_pct` is `null` and `score.measured` is `false` when the denominator is zero.
+  A measured zero stays `0.0`, because an empty score and a zero score are different answers.
+- `measurement` distinguishes `executed`, `cached`, `probe`, `not_run`, and `errored`. A cached
+  verdict did not run a test in this process, and `tests_run` stays empty for it.
+- Each survivor carries `original`, `replacement`, the tests that ran and passed, and `reason`
+  (`not_detected` or `not_infected`). `diagnostic` is free text and appears only on `error` and
+  `skipped` items.
+- `exit_code` is the same code the process returns, so a parser does not need the shell.
+- `previous` diffs against the last agent run of the same project. The state lives in
+  `.sabaku-agent-state.json` beside `--output` (or in the working directory), is gitignored,
+  and is only written by `--report=agent`. Delete it to forget the previous run.
+
+`next_actions` is deliberately off by default. Pass `--agent-hints` to add it. It is an
+opinion (`strengthen_assertion`, `cover_line`, and so on), and the experiment behind this
+contract found no success or turn improvement from carrying it by default.
+
+Useful recipes, all run against the real payload:
+
+```sh
+# the gaps, one row each
+sabaku run --report=agent | jq -r '.gaps.items[] | [.status, .path, .line, .reason] | @tsv'
+
+# a score that cannot be confused with "not measured"
+sabaku run --report=agent | jq -r 'if .score.measured then "\(.score.value_pct)%" else "not measured" end'
+
+# was this run served from cache?
+sabaku run --report=agent | jq '.measurement'
+
+# what moved since the last agent run
+sabaku run --report=agent | jq '.previous.status_changed[]?'
+
+# the survivors and the tests that passed under them
+sabaku run --report=agent | jq -r '.gaps.items[] | select(.status == "survived") |
+  [.path, .line, .reason, (.tests_passed | join(","))] | @tsv'
+```
+
+The payload carries no wall-clock or per-mutant duration, so two cold runs over the same tree
+with no previous state are byte-identical. Run twice with a warm cache and `measurement`
+changes on purpose: that is the cache answer, not a different verdict.
+
 ### Options
 
 | Option | Default | Meaning |
@@ -103,7 +218,8 @@ tier has no test at all: the suite only exercises the ten-item tier.
 | `--max-witnesses=N` | `25` | gap: cap the witness searches |
 | `--max-deletions=N` | `12` | gap: cap the deletion campaigns |
 | `--isolation=fork\|process` | `fork` | reload a preloaded suite, or boot a fresh process |
-| `--report=terminal\|json\|quiet` | `terminal` | output |
+| `--report=terminal\|json\|agent\|quiet` | `terminal` | output; `agent` is the machine contract below |
+| `--agent-hints` | off | agent: add the opinionated `next_actions` list |
 | `--output=PATH` | none | write the JSON report |
 | `--min-score=PCT` | none | exit 1 when the reported score is below this |
 | `--exclude=GLOB` | none | skip files |

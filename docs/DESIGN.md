@@ -43,7 +43,7 @@ Config = Data.define(
   :diff_ranges,  # Hash[String => Array[Range]], nil when mutating whole files
   :coverage,     # Boolean, test selection on/off
   :isolation,    # Symbol, :fork | :process
-  :report,       # Symbol, :terminal | :json | :quiet
+  :report,       # Symbol, :terminal | :json | :agent | :quiet
   :output,       # String path | nil
   :env,          # Hash[String => String], set before the suite loads
   :requires,     # Array[String], required after Coverage.start, before the tests
@@ -51,7 +51,8 @@ Config = Data.define(
   :setup_path,   # String | nil, the file the setup came from (process isolation)
   :fail_fast,    # Boolean, stop at the first survivor
   :baseline,     # Boolean, refuse to score a suite that is not green and re-check kills
-  :weak          # Boolean, run the dry-run probe pass
+  :weak,         # Boolean, run the dry-run probe pass
+  :agent_hints   # Boolean, add the opinionated next_actions to --report=agent
 )
 Config.default(**overrides) -> Config
 
@@ -275,6 +276,55 @@ noticed the change (`:not_detected`) or no test ever saw one (`:not_infected`); 
 them so the number and the explanation cannot disagree. `uncovered`, `error` and `skipped` are
 reported separately and never enter the denominator.
 
+## The agent contract
+
+`Report` is still the human and legacy JSON surface. `AgentReport` is a second, opt-in reading
+of the same `Result` list for a consumer that must decide whether to trust the run, which test
+to add, and what moved since the previous run. It never re-runs or re-parses anything. The CLI
+computes the exit status first and hands it in, so the payload and the process cannot disagree.
+
+```ruby
+# lib/sabaku/agent_report.rb
+AgentReport.new(report, config, exit_code:, selected_tests:, cached_ids:,
+                mutants_total:, next_actions:)
+AgentReport#to_h                  -> Hash, the machine contract
+AgentReport#record!               -> Boolean, write the previous-run snapshot
+AgentReport.list(mutants, total:, exit_code:)       -> Hash, the list envelope
+AgentReport.gap(gap_report, exit_code:)             -> Hash, the gap envelope
+```
+
+The contract fixes four ambiguities the old JSON left open:
+
+1. A zero denominator is `score.value_pct = null` with `score.measured = false`; a measured
+   zero is `0.0` with `measured = true`. `Report#denominator` and `Report#measured?` are the
+   single source for that split.
+2. A cache hit is a fact only the runner knows. `Runner#cached_ids` reports the entries
+   answered from `Cache#fetch`, and `AgentReport` turns each result into one of `executed`,
+   `cached`, `probe`, `not_run`, or `errored`. A survivor answered from cache has an empty
+   `tests_run`; it did not run a test in this process.
+3. Every list is `{items, total, truncated}`. The terminal caps were prose; this is the
+   machine shape.
+4. The payload carries no wall-clock or per-mutant duration, and every array is sorted
+   (`path`, `line`, `column`, `id` for gaps; test ids for tests). Two cold runs with the
+   previous state removed are byte-identical. Cache state is the one legitimate byte change between runs.
+
+`selected_tests` is `Runner#selections`, keyed by mutant id. A survivor's `tests_run` and
+`tests_passed` are the selected tests that ran to a green child. `reason` is the existing
+`:not_detected` / `:not_infected` enum, never a sentence. Free-text diagnostics survive only
+on `error` and `skipped` items under `diagnostic`.
+
+`previous` compares the current status map with `.sabaku-agent-state.json`, written beside
+`--output` or in the working directory. It is gitignored and only `--report=agent` writes it.
+The diff names `status_changed`, `gaps_opened`, `gaps_closed`, and the before/after score;
+mutant ids are the join key, so a moved method still matches.
+
+`next_actions` is deliberately opt-in (`--agent-hints`). It is a recommendation, not a fact;
+the measured experiment found no success or turn benefit from carrying it by default.
+
+The same envelope wraps `list` (`status: "not_run"`, one item per mutant) and `gap`
+(`missing`/`excess`/`uncertain` as truncated blocks plus the audit summary). Each has
+`schema_version`, `command`, `sabaku_version`, and `exit_code`.
+
 ## The gap audit
 
 `sabaku gap` is a second reading of a finished campaign, not a second campaign shape. It runs
@@ -305,7 +355,8 @@ Uncertain = Data.define(:kind, :subject, :reason, :detail)
 # kind: :uncovered | :unmeasured | :incomplete | :order_dependent |
 #       :equivalent_suspect | :aridity | :aridity_count
 
-Report = Data.define(:score, :mutants, :missing, :excess, :uncertain, :summary, :wall_ms)
+Report = Data.define(:score, :measured, :mutants, :missing, :excess, :uncertain, :summary,
+                     :wall_ms)
 ```
 
 `Gap::Detector` consumes the campaign's `results`, `KillMatrix`, `CoverageMap`,

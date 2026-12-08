@@ -1,6 +1,7 @@
 # Mutant cache. The engine writes .sabaku-cache.json in the working directory,
 # or beside --output, so the pattern stays unanchored.
 .sabaku-cache.json
+.sabaku-agent-state.json
 
 # Gems built by `gem build`, which bin/check does.
 *.gem

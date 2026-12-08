@@ -11,7 +11,7 @@ project the check copies to a scratch directory and mutates).
 
 ## What "practical" means here
 
-Eleven claims. Each case is the cheapest experiment that could falsify its claim.
+Twelve claims. Each case is the cheapest experiment that could falsify its claim.
 
 | Case | Claim | Falsified by |
 | --- | --- | --- |
@@ -26,6 +26,7 @@ Eleven claims. Each case is the cheapest experiment that could falsify its claim
 | `missing` | A survivor with a witness is a demonstrated gap; an equivalent mutant is never called one. | A demonstrated row without a witness, or the `to_i + 0 -> to_i - 0` equivalent reported as demonstrated. |
 | `excess` | A redundant test is removable only after a delete-and-rerun leaves the score and every kill set unchanged. | A verified deletion whose rerun moved the score, or an order-dependent test called removable. |
 | `dogfood` | The audit runs on sabaku itself, records its cost, and never reports a prediction mismatch. | A crash, a mismatch, an unverified witness, or a run outside the case budget. |
+| `agent-output` | `--report=agent` answers trust, next-test and previous-run questions without ambiguity: measured 0 vs no denominator, cache vs execution, truncated lists, exit code, schema. | A numeric score with a zero denominator, a cache hit reported as executed, a list without total/truncated, a payload/exit-code disagreement, or an old JSON shape that changed. |
 
 ### The gap cases
 
@@ -57,6 +58,7 @@ Measured 2026-12-08 on the dev container:
 | `missing` | 0.4s | 10 | 21 mutants, 10 demonstrated, 3 suspected, score 38.1%, the equivalent AOR suspected |
 | `excess` | 0.4s | 18 | 4 removal-verified (duplicate, two subsumed, zero), 2 order-dependent refuted, 0 mismatches |
 | `dogfood` | 45.3s | 7 | 57 mutants, 1 demonstrated, 7 suspected, 0 verified, 5 uncertain, score 83.9% |
+| `agent-output` | 0.9s | 39 | example cart, 2 gaps, 4 executed / 1 not run, cache split, limit and exit code visible |
 
 ## The oracle
 

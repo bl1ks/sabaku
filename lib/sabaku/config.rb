@@ -22,13 +22,15 @@ module Sabaku
     :fail_fast,
     :baseline,
     :weak,
-    :kill_matrix
+    :kill_matrix,
+    :agent_hints
   ) do
     def initialize(paths: [], exclude: [], operators: Operator::Registry.defaults,
                    jobs: 1, timeout: 5.0, per_line: 1,
                    diff_ranges: nil, coverage: true, isolation: :fork,
                    report: :terminal, output: nil, env: {}, requires: [], setup: nil, setup_path: nil,
-                   fail_fast: false, baseline: true, weak: true, kill_matrix: false)
+                   fail_fast: false, baseline: true, weak: true, kill_matrix: false,
+                   agent_hints: false)
       super(
         paths: Array(paths).map(&:to_s).freeze,
         exclude: Array(exclude).map(&:to_s).freeze,
@@ -48,7 +50,8 @@ module Sabaku
         fail_fast: fail_fast ? true : false,
         baseline: baseline ? true : false,
         weak: weak ? true : false,
-        kill_matrix: kill_matrix ? true : false
+        kill_matrix: kill_matrix ? true : false,
+        agent_hints: agent_hints ? true : false
       )
     end
 

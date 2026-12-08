@@ -36,6 +36,17 @@ class ReportTest < Minitest::Test
     assert_equal 0.0, report([]).score
   end
 
+  def test_the_denominator_is_the_single_measured_count
+    results = [result(:killed), result(:survived), result(:timeout),
+               result(:uncovered), result(:error), result(:skipped)]
+    doc = report(results)
+
+    assert_equal 3, doc.denominator
+    assert doc.measured?
+    refute report([]).measured?
+    refute report([result(:uncovered)]).measured?
+  end
+
   def test_the_printed_percentage_and_the_gate_use_one_rounding
     results = Array.new(3999) { result(:killed) } + Array.new(1001) { result(:survived) }
 

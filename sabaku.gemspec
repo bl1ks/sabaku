@@ -17,10 +17,11 @@ Gem::Specification.new do |spec|
   spec.metadata["rubygems_mfa_required"] = "true"
   spec.required_ruby_version = ">= 3.3"
 
-  spec.files = Dir["lib/**/*.rb", "bin/sabaku", "docs/*.md", "README.md"]
+  spec.files = Dir["lib/**/*.rb", "bin/sabaku", "docs/*.md", "schema/*.json", "README.md"]
   spec.bindir = "bin"
   spec.executables = ["sabaku"]
   spec.require_paths = ["lib"]
 
   spec.add_development_dependency "minitest", ">= 5.19"
+  spec.add_development_dependency "json-schema", ">= 4.0"
 end

@@ -63,7 +63,8 @@ module Sabaku
       Boot.env(cfg)
       sources = load_sources(cfg)
       analyzer = Analyzer.new(sources, cfg)
-      mutants = analyzer.mutants
+      all_mutants = analyzer.mutants
+      mutants = all_mutants
       mutants = mutants.first(options[:limit]) if options[:limit]
       if mutants.empty?
         @err.puts("mutation: no mutants to run (check the paths and --diff)")
@@ -88,21 +89,25 @@ module Sabaku
 
       matrix = kill_matrix(cfg, results, runner, coverage_map, adapter)
       report = Report.new(results, cfg, kill_matrix: matrix)
-      emit(report, cfg)
       errored = report.counts[:error]
+      status = if errored.positive?
+                 EXIT_ERROR
+               elsif options[:min_score] && report.score_pct < options[:min_score]
+                 EXIT_BELOW_SCORE
+               else
+                 EXIT_OK
+               end
+      emit(report, cfg, exit_code: status, selected_tests: runner.selections,
+                       cached_ids: runner.cached_ids, mutants_total: all_mutants.size)
       if errored.positive?
         @err.puts("mutation: #{errored} of #{report.results.size} mutants produced no " \
                   "result, so the score excludes them and does not measure the suite")
         first = report.results.find { |result| result.status == :error }
         @err.puts("mutation: first error at #{first.mutant.path}:#{first.mutant.line} " \
                   "#{first.message}") if first
-        return EXIT_ERROR
       end
 
-      threshold = options[:min_score]
-      return EXIT_OK if threshold.nil?
-
-      report.score_pct < threshold ? EXIT_BELOW_SCORE : EXIT_OK
+      status
     ensure
       finish_campaign(cfg) if cfg
     end
@@ -155,19 +160,22 @@ module Sabaku
         max_deletions: options[:max_deletions] || 12,
         started_at: started_at
       ).call
-      emit_gap(report, cfg)
+      status = if report.summary[:errors].positive? || report.summary[:mismatches].positive?
+                 EXIT_ERROR
+               else
+                 EXIT_OK
+               end
+      emit_gap(report, cfg, exit_code: status)
 
       if report.summary[:errors].positive?
         @err.puts("mutation: #{report.summary[:errors]} mutants produced no result; " \
                   "the gap report excludes them")
-        return EXIT_ERROR
       end
       if report.summary[:mismatches].positive?
         @err.puts("mutation: #{report.summary[:mismatches]} excess predictions did not " \
                   "survive deletion; treat the detector as buggy")
-        return EXIT_ERROR
       end
-      EXIT_OK
+      status
     ensure
       if defined?(previous_cache)
         previous_cache.nil? ? ENV.delete("SABAKU_NO_CACHE") : ENV["SABAKU_NO_CACHE"] = previous_cache
@@ -199,8 +207,16 @@ module Sabaku
       return EXIT_OK unless options
 
       cfg = build_config(options)
-      mutants = Analyzer.new(load_sources(cfg), cfg).mutants
-      mutants = mutants.first(options[:limit]) if options[:limit]
+      all_mutants = Analyzer.new(load_sources(cfg), cfg).mutants
+      mutants = options[:limit] ? all_mutants.first(options[:limit]) : all_mutants
+      if %i[json agent].include?(cfg.report)
+        payload = AgentReport.list(mutants, total: all_mutants.size, exit_code: EXIT_OK)
+        @out.puts(JSON.generate(payload))
+        File.write(cfg.output, JSON.pretty_generate(payload)) if cfg.output
+        return EXIT_OK
+      end
+      return EXIT_OK if cfg.report == :quiet
+
       mutants.group_by(&:path).each do |path, list|
         @out.puts("#{path}  (#{list.size})")
         list.each { |m| @out.puts(format("  %5d  %-16s %s", m.line, m.operator, m.description)) }
@@ -291,7 +307,8 @@ module Sabaku
           options[:max_deletions] = v
         end
         o.on("--isolation=MODE", "fork or process") { |v| options[:isolation] = v.to_sym }
-        o.on("--report=FORMAT", "terminal, json, quiet") { |v| options[:report] = v.to_sym }
+        o.on("--report=FORMAT", "terminal, json, agent, quiet") { |v| options[:report] = v.to_sym }
+        o.on("--agent-hints", "agent report: add next_actions") { options[:agent_hints] = true }
         o.on("--output=PATH", "write the JSON report here") { |v| options[:output] = v }
         o.on("--min-score=PCT", Float, "exit 1 when the reported score is below this") do |v|
           options[:min_score] = v
@@ -325,7 +342,7 @@ module Sabaku
       end
       keys = %i[paths exclude operators jobs timeout per_line diff_ranges
                 coverage isolation report output env requires setup setup_path fail_fast baseline weak
-                kill_matrix]
+                kill_matrix agent_hints]
       Config.default(**overrides.slice(*keys))
     end
 
@@ -388,30 +405,42 @@ module Sabaku
       nil
     end
 
-    def emit(report, cfg)
+    def emit(report, cfg, exit_code: EXIT_OK, selected_tests: {}, cached_ids: [],
+             mutants_total: nil)
+      payload = nil
       case cfg.report
       when :quiet then nil
       when :json then @out.puts(report.to_json)
+      when :agent
+        agent = AgentReport.new(report, cfg, exit_code: exit_code,
+                                            selected_tests: selected_tests,
+                                            cached_ids: cached_ids,
+                                            mutants_total: mutants_total,
+                                            next_actions: cfg.agent_hints)
+        payload = agent.to_h
+        @out.puts(JSON.generate(payload))
+        agent.record!
       else @out.print(report.to_terminal)
       end
       return unless cfg.output
 
-      File.write(cfg.output, JSON.pretty_generate(report.to_h))
-      # The JSON report is a machine-readable stream; a prose line after it breaks
-      # every consumer that pipes stdout into a parser. The terminal report keeps
-      # the acknowledgement.
+      File.write(cfg.output, JSON.pretty_generate(payload || report.to_h))
       @out.puts("wrote #{cfg.output}") if cfg.report == :terminal
     end
 
-    def emit_gap(report, cfg)
+    def emit_gap(report, cfg, exit_code: EXIT_OK)
+      payload = nil
       case cfg.report
       when :quiet then nil
       when :json then @out.puts(report.to_json)
+      when :agent
+        payload = AgentReport.gap(report, exit_code: exit_code)
+        @out.puts(JSON.generate(payload))
       else @out.print(report.to_terminal)
       end
       return unless cfg.output
 
-      File.write(cfg.output, JSON.pretty_generate(report.to_h))
+      File.write(cfg.output, JSON.pretty_generate(payload || report.to_h))
       @out.puts("wrote #{cfg.output}") if cfg.report == :terminal
     end
 
@@ -452,7 +481,9 @@ module Sabaku
           --require=PATH             require after coverage starts, before the tests
           --setup=PATH               Ruby file with boot hooks for Rails and friends
           --isolation=fork|process   fork from a preloaded suite, or a fresh process
-          --report=terminal|json     output format
+          --report=terminal|json|agent|quiet
+                                     output format (agent = machine contract)
+          --agent-hints              agent report: add next_actions
           --output=PATH              write the JSON report
           --min-score=PCT            exit 1 when the reported score is below this
 

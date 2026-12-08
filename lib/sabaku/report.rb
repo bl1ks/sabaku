@@ -23,10 +23,18 @@ module Sabaku
       @counts ||= ORDER.to_h { |status| [status, results.count { |r| r.status == status }] }
     end
 
+    # The one rounding for every percentage a caller prints or compares.
+    def self.pct(score) = (score * 100).round(1)
+
     def run_count = results.count(&:counted?)
 
+    # The scored mutants. `uncovered`, `error` and `skipped` never enter it, so
+    # a zero denominator means "nothing was measured", not "everything failed".
+    def denominator = counts[:killed] + counts[:survived] + counts[:timeout]
+
+    def measured? = denominator.positive?
+
     def score
-      denominator = counts[:killed] + counts[:survived] + counts[:timeout]
       return 0.0 if denominator.zero?
 
       counts[:killed].fdiv(denominator)
@@ -35,7 +43,7 @@ module Sabaku
     # The percentage the terminal prints and --min-score compares. One value and one rounding,
     # so a run cannot show 80.0% and exit as if it were below 80.
     def score_pct
-      (score * 100).round(1)
+      self.class.pct(score)
     end
 
     def survivors = results.select(&:survived?)

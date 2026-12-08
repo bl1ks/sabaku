@@ -67,7 +67,8 @@ module Sabaku
       end
     end
 
-    Report = Data.define(:score, :mutants, :missing, :excess, :uncertain, :summary, :wall_ms) do
+    Report = Data.define(:score, :measured, :mutants, :missing, :excess, :uncertain, :summary,
+                         :wall_ms) do
       def demonstrated = missing.select(&:demonstrated?)
       def suspected = missing.reject(&:demonstrated?)
       def removable = excess.select(&:verified?)
@@ -88,6 +89,7 @@ module Sabaku
       def to_h
         {
           score: score.round(4),
+          score_measured: measured,
           mutants: mutants,
           missing: missing.map(&:to_h),
           excess: excess.map(&:to_h),
@@ -218,7 +220,8 @@ module Sabaku
         excess = excess_entries
         uncertain = uncertain_entries(excess, missing)
         summary = summarize(missing, excess, uncertain)
-        Report.new(score: score(@results), mutants: @results.size, missing: missing,
+        Report.new(score: score(@results), measured: @results.count(&:counted?).positive?,
+                   mutants: @results.size, missing: missing,
                    excess: excess, uncertain: uncertain, summary: summary,
                    wall_ms: ((clock - @started_at) * 1000).round)
       end

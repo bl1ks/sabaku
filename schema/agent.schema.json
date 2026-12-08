@@ -1,0 +1,292 @@
+{
+  "$schema": "http://json-schema.org/draft-04/schema#",
+  "$id": "https://github.com/bl1ks/sabaku/schema/agent.schema.json",
+  "title": "sabaku agent report",
+  "description": "The machine contract emitted by --report=agent. One document per command.",
+  "oneOf": [
+    { "$ref": "#/definitions/run" },
+    { "$ref": "#/definitions/list" },
+    { "$ref": "#/definitions/gap" }
+  ],
+  "definitions": {
+    "schemaVersion": { "enum": ["sabaku.agent/v1"] },
+    "exitCode": { "type": "integer", "minimum": 0, "maximum": 255 },
+    "block": {
+      "type": "object",
+      "required": ["items", "total", "truncated"],
+      "properties": {
+        "items": { "type": "array" },
+        "total": { "type": "integer", "minimum": 0 },
+        "truncated": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "tests": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "gapItem": {
+      "type": "object",
+      "required": [
+        "id", "status", "measurement", "path", "line", "column", "operator", "node",
+        "original", "replacement", "reason", "failed_test", "tests_run", "tests_passed"
+      ],
+      "properties": {
+        "id": { "type": "string" },
+        "status": { "enum": ["survived", "timeout", "uncovered", "error", "skipped"] },
+        "measurement": { "enum": ["executed", "cached", "probe", "not_run", "errored"] },
+        "path": { "type": "string" },
+        "line": { "type": "integer", "minimum": 1 },
+        "column": { "type": "integer", "minimum": 0 },
+        "operator": { "type": "string" },
+        "node": { "type": "string" },
+        "original": { "type": "string" },
+        "replacement": { "type": "string" },
+        "reason": { "enum": ["not_detected", "not_infected", null] },
+        "failed_test": { "type": ["string", "null"] },
+        "tests_run": { "$ref": "#/definitions/tests" },
+        "tests_passed": { "$ref": "#/definitions/tests" },
+        "diagnostic": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "action": {
+      "type": "object",
+      "required": [
+        "kind", "mutant_id", "path", "line", "original", "replacement", "reason",
+        "tests_run", "tests_passed"
+      ],
+      "properties": {
+        "kind": {
+          "enum": ["strengthen_assertion", "cover_line", "review_equivalence",
+                   "inspect_timeout", "inspect_error", "inspect_skip"]
+        },
+        "mutant_id": { "type": "string" },
+        "path": { "type": "string" },
+        "line": { "type": "integer", "minimum": 1 },
+        "original": { "type": "string" },
+        "replacement": { "type": "string" },
+        "reason": { "enum": ["not_detected", "not_infected", null] },
+        "tests_run": { "$ref": "#/definitions/tests" },
+        "tests_passed": { "$ref": "#/definitions/tests" }
+      },
+      "additionalProperties": false
+    },
+    "run": {
+      "type": "object",
+      "required": [
+        "schema_version", "command", "sabaku_version", "exit_code", "status", "score",
+        "summary", "measurement", "gaps", "previous"
+      ],
+      "properties": {
+        "schema_version": { "$ref": "#/definitions/schemaVersion" },
+        "command": { "enum": ["run"] },
+        "sabaku_version": { "type": "string" },
+        "exit_code": { "$ref": "#/definitions/exitCode" },
+        "status": { "enum": ["measured", "partial", "not_measured", "failed"] },
+        "score": {
+          "type": "object",
+          "required": ["value_pct", "killed", "denominator", "measured"],
+          "properties": {
+            "value_pct": { "type": ["number", "null"], "minimum": 0, "maximum": 100 },
+            "killed": { "type": "integer", "minimum": 0 },
+            "denominator": { "type": "integer", "minimum": 0 },
+            "measured": { "type": "boolean" }
+          },
+          "additionalProperties": false
+        },
+        "summary": {
+          "type": "object",
+          "required": ["mutants", "mutants_total", "measured", "killed", "survived",
+                       "timeout", "uncovered", "error", "skipped", "not_measured", "truncated"],
+          "properties": {
+            "mutants": { "type": "integer", "minimum": 0 },
+            "mutants_total": { "type": "integer", "minimum": 0 },
+            "measured": { "type": "integer", "minimum": 0 },
+            "killed": { "type": "integer", "minimum": 0 },
+            "survived": { "type": "integer", "minimum": 0 },
+            "timeout": { "type": "integer", "minimum": 0 },
+            "uncovered": { "type": "integer", "minimum": 0 },
+            "error": { "type": "integer", "minimum": 0 },
+            "skipped": { "type": "integer", "minimum": 0 },
+            "not_measured": { "type": "integer", "minimum": 0 },
+            "truncated": { "type": "boolean" }
+          },
+          "additionalProperties": false
+        },
+        "measurement": {
+          "type": "object",
+          "required": ["executed", "cached", "probe", "not_run", "errored"],
+          "properties": {
+            "executed": { "type": "integer", "minimum": 0 },
+            "cached": { "type": "integer", "minimum": 0 },
+            "probe": { "type": "integer", "minimum": 0 },
+            "not_run": { "type": "integer", "minimum": 0 },
+            "errored": { "type": "integer", "minimum": 0 }
+          },
+          "additionalProperties": false
+        },
+        "gaps": {
+          "allOf": [
+            { "$ref": "#/definitions/block" },
+            {
+              "properties": {
+                "items": { "type": "array", "items": { "$ref": "#/definitions/gapItem" } }
+              }
+            }
+          ]
+        },
+        "previous": { "$ref": "#/definitions/previous" },
+        "next_actions": {
+          "allOf": [
+            { "$ref": "#/definitions/block" },
+            {
+              "properties": {
+                "items": { "type": "array", "items": { "$ref": "#/definitions/action" } }
+              }
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "previous": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["available", "reason"],
+          "properties": {
+            "available": { "enum": [false] },
+            "reason": { "enum": ["no_previous_run"] }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["available", "score_pct", "mutants", "status_changed",
+                       "gaps_opened", "gaps_closed"],
+          "properties": {
+            "available": { "enum": [true] },
+            "score_pct": {
+              "type": "object",
+              "required": ["from", "to"],
+              "properties": {
+                "from": { "type": ["number", "null"] },
+                "to": { "type": ["number", "null"] }
+              },
+              "additionalProperties": false
+            },
+            "mutants": {
+              "type": "object",
+              "required": ["added", "removed"],
+              "properties": {
+                "added": { "type": "integer", "minimum": 0 },
+                "removed": { "type": "integer", "minimum": 0 }
+              },
+              "additionalProperties": false
+            },
+            "status_changed": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["id", "from", "to"],
+                "properties": {
+                  "id": { "type": "string" },
+                  "from": { "type": "string" },
+                  "to": { "type": "string" }
+                },
+                "additionalProperties": false
+              }
+            },
+            "gaps_opened": { "type": "array", "items": { "type": "string" } },
+            "gaps_closed": { "type": "array", "items": { "type": "string" } }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "listItem": {
+      "type": "object",
+      "required": ["id", "status", "measurement", "path", "line", "column", "operator",
+                   "node", "original", "replacement"],
+      "properties": {
+        "id": { "type": "string" },
+        "status": { "enum": ["not_run"] },
+        "measurement": { "enum": ["not_run"] },
+        "path": { "type": "string" },
+        "line": { "type": "integer", "minimum": 1 },
+        "column": { "type": "integer", "minimum": 0 },
+        "operator": { "type": "string" },
+        "node": { "type": "string" },
+        "original": { "type": "string" },
+        "replacement": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "list": {
+      "type": "object",
+      "required": ["schema_version", "command", "sabaku_version", "exit_code", "status",
+                   "mutants"],
+      "properties": {
+        "schema_version": { "$ref": "#/definitions/schemaVersion" },
+        "command": { "enum": ["list"] },
+        "sabaku_version": { "type": "string" },
+        "exit_code": { "$ref": "#/definitions/exitCode" },
+        "status": { "enum": ["not_run"] },
+        "mutants": {
+          "allOf": [
+            { "$ref": "#/definitions/block" },
+            {
+              "properties": {
+                "items": { "type": "array", "items": { "$ref": "#/definitions/listItem" } }
+              }
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "gap": {
+      "type": "object",
+      "required": ["schema_version", "command", "sabaku_version", "exit_code", "status",
+                   "score", "mutants", "missing", "excess", "uncertain", "summary"],
+      "properties": {
+        "schema_version": { "$ref": "#/definitions/schemaVersion" },
+        "command": { "enum": ["gap"] },
+        "sabaku_version": { "type": "string" },
+        "exit_code": { "$ref": "#/definitions/exitCode" },
+        "status": { "enum": ["ok", "failed"] },
+        "score": {
+          "type": "object",
+          "required": ["value_pct", "measured"],
+          "properties": {
+            "value_pct": { "type": ["number", "null"], "minimum": 0, "maximum": 100 },
+            "measured": { "type": "boolean" }
+          },
+          "additionalProperties": false
+        },
+        "mutants": { "type": "integer", "minimum": 0 },
+        "missing": {
+          "allOf": [
+            { "$ref": "#/definitions/block" },
+            { "properties": { "items": { "type": "array", "items": { "type": "object" } } } }
+          ]
+        },
+        "excess": {
+          "allOf": [
+            { "$ref": "#/definitions/block" },
+            { "properties": { "items": { "type": "array", "items": { "type": "object" } } } }
+          ]
+        },
+        "uncertain": {
+          "allOf": [
+            { "$ref": "#/definitions/block" },
+            { "properties": { "items": { "type": "array", "items": { "type": "object" } } } }
+          ]
+        },
+        "summary": { "type": "object" }
+      },
+      "additionalProperties": false
+    }
+  }
+}

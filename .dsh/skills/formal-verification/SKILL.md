@@ -63,12 +63,15 @@ fault variant that stops violating its invariant, or a finding that stops reprod
 - `formal/lean/Sabaku/Aridity.lean`: `Aridity#arid?`'s recursion and ancestor scans,
   `Analyzer#walk`'s pruning.
 - `formal/lean/Sabaku/Selection.lean`: `select_per_line`'s group draw and stability.
-- `formal/lean/Sabaku/Score.lean`: `Report#score`, `Result#counted?`.
+- `formal/lean/Sabaku/Score.lean`: `Report#score`, `Report#denominator`, `Report#measured?`,
+  `Result#counted?`.
 - `formal/lean/Sabaku/Cache.lean`: `Cache#fetch`, `Cache#store`, `Cache#load_entries`,
   `Runner#persist_results`.
 - `formal/quint/runner.qnt`: `Runner#run_pool`, `prepare_entry`'s uncovered and weak paths, `finish_job`,
   `classify`, `halt_fast_fail`, `mark_skipped`, `attribute_unmeasured`, `measure_first_load`'s
-  first-load child, `Report#score`'s denominator.
+  first-load child, `Report#score`'s denominator. `Runner#cached_ids` reads the
+  `cache_hit` flag set by the same `Cache#fetch` branch the model already constrains with
+  `INV_cache_hit_no_first_child`; it adds no transition.
 - `formal/lean/Sabaku/KillMatrix.lean`: `KillMatrix#dominates?`, `Verdict#by`, `Verdict#unique`,
   the verdict kinds, `Runner#sweep_tail` and `write_row`'s row shape.
 - `formal/quint/matrix.qnt`: `Runner#sweep_killers`, `record_sweep`, `verify_sweeps`,
@@ -85,6 +88,15 @@ covered file above was last confirmed against the model at that commit. When cov
 changes: rerun, repair or extend the model, and land the model change in the commit that changed
 the code. A green build is not confirmation; the confirmation is that the model and the replay
 still describe the new code.
+
+## Last verification
+
+2026-12-08, on the agent-output contract: `./bin/formal` (Lean 134 theorems, 329
+splices/verdicts in the replay, 0 mismatches, runner and matrix at 6 steps, all four
+regressions FIXED). The models did not change. `Runner#cached_ids` reads the cache-hit branch
+already covered by `INV_cache_hit_no_first_child`, and `Report#denominator` is the same
+arithmetic as `Score.lean`; the new `Report.pct` is the single rounding for the printed and
+payload percentages.
 
 ## Updating the model
 

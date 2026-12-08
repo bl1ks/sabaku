@@ -51,7 +51,7 @@ module Sabaku
     BOOTSTRAP = File.join(SABAKU_LIB, "sabaku", "runtime", "bootstrap.rb")
 
     Entry = Struct.new(:index, :mutant, :selected_ids, :source_text, :cache_key, :result,
-                       :first_load, keyword_init: true) do
+                       :first_load, :cache_hit, keyword_init: true) do
       def done?
         !result.nil?
       end
@@ -124,6 +124,13 @@ module Sabaku
       Array(@entries).to_h { |entry| [entry.mutant.id, entry.selected_ids] }
     end
 
+    # Mutant ids this campaign answered from the cache. The agent report needs
+    # this to tell a cached verdict from a test that actually ran; the status
+    # alone cannot say which happened.
+    def cached_ids
+      Array(@entries).select(&:cache_hit).map { |entry| entry.mutant.id }
+    end
+
     private
 
     # --fail-fast stops at the first survivor. A survivor the probe pass proved needs no
@@ -176,6 +183,7 @@ module Sabaku
           mutant: mutant,
           selected_ids: selected,
           cache_key: key,
+          cache_hit: true,
           result: Result.new(
             mutant: mutant,
             status: hit[:status],

@@ -20,7 +20,9 @@ e2e
 
 echo "== minitest 5 (the version Ruby ships as a bundled gem)"
 mkdir -p /tmp/mt5
-GEM_HOME=/tmp/mt5 GEM_PATH=/tmp/mt5:/usr/local/lib/ruby/gems/3.4.0
+# json-schema is a development-only test dependency installed with the image;
+# keep it on the path while the bundled minitest 5 shadows minitest 6.
+GEM_HOME=/tmp/mt5 GEM_PATH=/tmp/mt5:/usr/local/lib/ruby/gems/3.4.0:/usr/local/bundle
 export GEM_HOME GEM_PATH
 ruby -e "require \"minitest\"; puts \"   minitest #{Minitest::VERSION}\""
 unit
